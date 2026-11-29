@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `system ports kill <port>` frees a port by signalling its process, refusing denvig-managed services unless `--force` is passed
 - SDK `ports.list()`, `ports.retrieve()` and `ports.kill()` expose the same port information to integrations
 
+### Changed
+
+- Updated node-forge to 1.4.4
+
 ## [0.7.8] - 2026-11-20
 
 ### Added
