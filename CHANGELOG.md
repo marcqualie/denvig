@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.9] - 2026-11-30
+
 ### Added
 
 - `.denvig.local.yml` overrides project config with uncommitted local settings, merged on top of `.denvig.yml`
@@ -461,7 +463,8 @@ Git worktree support is the headline of this release: run the same project's ser
 
 - Initial `denvig run` command prototype to run tasks from within a project
 
-[unreleased]: https://github.com/marcqualie/denvig/compare/v0.7.8...HEAD
+[unreleased]: https://github.com/marcqualie/denvig/compare/v0.7.9...HEAD
+[0.7.9]: https://github.com/marcqualie/denvig/compare/v0.7.8...v0.7.9
 [0.7.8]: https://github.com/marcqualie/denvig/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/marcqualie/denvig/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/marcqualie/denvig/compare/v0.7.5...v0.7.6
