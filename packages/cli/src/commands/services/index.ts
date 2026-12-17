@@ -7,6 +7,7 @@ import { servicesStartCommand } from './start.ts'
 import { servicesStatusCommand } from './status.ts'
 import { servicesStopCommand } from './stop.ts'
 import { servicesTeardownCommand } from './teardown.ts'
+import { servicesTuiCommand } from './tui.ts'
 
 export const servicesCommand = new Command({
   name: 'services',
@@ -24,6 +25,7 @@ export const servicesCommand = new Command({
     status: servicesStatusCommand,
     logs: logsCommand,
     teardown: servicesTeardownCommand,
+    tui: servicesTuiCommand,
   },
   defaultSubcommand: 'list',
   handler: () => ({ success: true }),

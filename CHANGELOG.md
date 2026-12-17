@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `services tui` opens an experimental interactive view to browse services, follow their logs and start, stop, restart or activate them with single keys (requires Node.js 24+)
+
 ### Security
 
 - Updated node-forge to 1.4.5, which fixes 16 security advisories
