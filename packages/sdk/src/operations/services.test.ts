@@ -35,6 +35,8 @@ describe('collectServiceRows in a detached worktree', () => {
       'user.name=t',
       '-c',
       'user.email=t@t',
+      '-c',
+      'commit.gpgsign=false',
       'commit',
       '-q',
       '--allow-empty',

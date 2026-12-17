@@ -14,9 +14,12 @@ const initRepo = () => {
   execSync('git init -q -b main', { cwd: primaryPath })
   execSync('git config user.email "test@denvig.test"', { cwd: primaryPath })
   execSync('git config user.name "Denvig Test"', { cwd: primaryPath })
-  execSync('git commit --allow-empty -q -m "Initial commit"', {
-    cwd: primaryPath,
-  })
+  execSync(
+    'git -c commit.gpgsign=false commit --allow-empty -q -m "Initial commit"',
+    {
+      cwd: primaryPath,
+    },
+  )
 }
 
 describe('resolveWorktree()', () => {
