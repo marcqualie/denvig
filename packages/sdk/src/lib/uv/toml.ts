@@ -11,11 +11,7 @@
  */
 
 type TomlValue =
-  | string
-  | number
-  | boolean
-  | TomlValue[]
-  | { [key: string]: TomlValue }
+  string | number | boolean | TomlValue[] | { [key: string]: TomlValue }
 
 type TomlObject = { [key: string]: TomlValue }
 
