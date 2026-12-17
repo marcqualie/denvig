@@ -28,7 +28,15 @@ describe('listRemoteTags()', () => {
         },
       })
     execFileSync('git', ['init', '-q', repo])
-    git('commit', '-q', '--allow-empty', '-m', 'init')
+    git(
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'init',
+    )
     git('tag', 'v1.2.3')
     repoUrl = `file://${repo}`
 

@@ -70,9 +70,12 @@ describe('projectRefs()', () => {
       execSync('git remote add origin git@github.com:marcqualie/denvig.git', {
         cwd: mockProjectPath,
       })
-      execSync('git commit --allow-empty -q -m "Initial commit"', {
-        cwd: mockProjectPath,
-      })
+      execSync(
+        'git -c commit.gpgsign=false commit --allow-empty -q -m "Initial commit"',
+        {
+          cwd: mockProjectPath,
+        },
+      )
     })
 
     it('adds a github: ref for github remotes on origin', () => {
