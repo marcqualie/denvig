@@ -450,9 +450,12 @@ describe('detectProjectWorktrees()', () => {
       cwd: mockProjectPath,
     })
     execSync('git config user.name "Denvig Test"', { cwd: mockProjectPath })
-    execSync('git commit --allow-empty -q -m "Initial commit"', {
-      cwd: mockProjectPath,
-    })
+    execSync(
+      'git -c commit.gpgsign=false commit --allow-empty -q -m "Initial commit"',
+      {
+        cwd: mockProjectPath,
+      },
+    )
   })
   afterEach(() => {
     fs.rmSync(mockProjectPath, { recursive: true, force: true })
@@ -512,9 +515,12 @@ describe('findDetachedWorktreeRoot()', () => {
       cwd: mockProjectPath,
     })
     execSync('git config user.name "Denvig Test"', { cwd: mockProjectPath })
-    execSync('git commit --allow-empty -q -m "Initial commit"', {
-      cwd: mockProjectPath,
-    })
+    execSync(
+      'git -c commit.gpgsign=false commit --allow-empty -q -m "Initial commit"',
+      {
+        cwd: mockProjectPath,
+      },
+    )
   })
   afterEach(() => {
     fs.rmSync(mockProjectPath, { recursive: true, force: true })
