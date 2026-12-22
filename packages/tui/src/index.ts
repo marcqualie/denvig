@@ -9,6 +9,7 @@ export { createServicesApp, runServicesTui } from './services/app.ts'
 export { DEFAULT_FILTERS, toListOptions } from './services/filters.ts'
 
 export type {
+  ServiceDomain,
   ServiceFilters,
   ServiceListOptions,
   ServicesSource,

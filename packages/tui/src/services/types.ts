@@ -30,6 +30,21 @@ export type ServiceListOptions = {
 }
 
 /**
+ * A domain that can be routed to a service.
+ */
+export type ServiceDomain = {
+  domain: string
+  /**
+   * Whether the domain is currently routed to the service.
+   */
+  assigned: boolean
+  /**
+   * Describes the other running service using the domain, if any.
+   */
+  usedBy: string | null
+}
+
+/**
  * Where the TUI gets its services from and how it acts on them. The CLI backs
  * this with the denvig SDK; tests back it with fixtures.
  */
@@ -39,9 +54,10 @@ export type ServicesSource = {
    */
   list: (filters: ServiceFilters) => Promise<ServiceRow[]>
   /**
-   * Start a stopped service.
+   * Start a stopped service. `domains` replaces the domains declared in its
+   * config; an empty list starts it without any.
    */
-  start: (row: ServiceRow) => Promise<string>
+  start: (row: ServiceRow, options?: { domains?: string[] }) => Promise<string>
   /**
    * Stop a running service.
    */
@@ -55,6 +71,19 @@ export type ServicesSource = {
    * it isn't running.
    */
   activate: (row: ServiceRow) => Promise<string>
+  /**
+   * The domains a service declares or has been assigned. Empty when it doesn't
+   * serve HTTP.
+   */
+  domains: (row: ServiceRow) => Promise<ServiceDomain[]>
+  /**
+   * Route a domain to a running service, taking it over from any other.
+   */
+  assign: (row: ServiceRow, domain: string) => Promise<string>
+  /**
+   * Stop routing a domain to a running service.
+   */
+  unassign: (row: ServiceRow, domain: string) => Promise<string>
   /**
    * The most recent log lines for a service, oldest first.
    */

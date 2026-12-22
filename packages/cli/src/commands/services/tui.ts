@@ -1,9 +1,10 @@
-import { reconcileServices } from '@denvig/sdk/internal'
+import { basename } from 'node:path'
+import { findCertForDomain, reconcileServices } from '@denvig/sdk/internal'
 
 import { Command } from '../../lib/command.ts'
 
 import type { DenvigProject, ServiceRow } from '@denvig/sdk'
-import type { ServiceManager } from '@denvig/sdk/internal'
+import type { DomainOwner, ServiceManager } from '@denvig/sdk/internal'
 import type { ServicesSource } from '@denvig/tui'
 
 const MIN_NODE_MAJOR = 24
@@ -22,6 +23,15 @@ const serviceIdentifier = (row: ServiceRow): string =>
 
 const displayName = (row: ServiceRow): string =>
   row.depth === 1 ? `${row.service.name} (${row.label})` : row.service.name
+
+/**
+ * Name the service using a domain: by its checkout when it's from the same
+ * project, otherwise by its project.
+ */
+const describeOwner = (owner: DomainOwner, projectSlug: string): string =>
+  owner.projectSlug === projectSlug && owner.projectPath
+    ? `${owner.service} in ${basename(owner.projectPath)}`
+    : `${owner.projectSlug ?? 'another project'}/${owner.service}`
 
 /**
  * Run the reconciler without printing, since the TUI owns the terminal.
@@ -46,7 +56,7 @@ const confirmRunning = async (
   await wait(WAIT_FOR_START_MS)
   const response = await manager.getServiceResponse(serviceName)
   if (response?.status !== 'running') {
-    throw new Error(`failed to ${verb.toLowerCase()}, check the logs.`)
+    throw new Error('is not running, check its logs.')
   }
   await manager.reconfigureGateway()
   await reconcileQuietly()
@@ -65,17 +75,38 @@ const createSdkSource = (
   const resolve = (row: ServiceRow) =>
     project.services.context(serviceIdentifier(row))
 
-  const launch = async (row: ServiceRow, mode: 'start' | 'restart') => {
+  const launch = async (
+    row: ServiceRow,
+    mode: 'start' | 'restart',
+    domains?: string[],
+  ) => {
     const { manager, serviceName } = await resolve(row)
-    const resolution = await manager.resolveServicePort(serviceName)
+    let resolution = await manager.resolveServicePort(serviceName)
+    // A stopped service remembers its last port, which another checkout may
+    // have taken since. Keep it when it's free, otherwise allocate another.
+    if (
+      row.service.status === 'stopped' &&
+      resolution.success &&
+      resolution.source === 'state'
+    ) {
+      resolution = await manager.resolveServicePort(serviceName, {
+        port: 'random',
+      })
+    }
     const options = {
       port: resolution.success ? resolution.port : undefined,
       portResolved: true,
+      domains,
     }
     const result =
       mode === 'start'
         ? await manager.startService(serviceName, options)
-        : await manager.restartService(serviceName, options)
+        : await manager.restartService(serviceName, {
+            ...options,
+            // A restart keeps domains where they were assigned.
+            domains: await manager.domainOverride(serviceName),
+            takeOver: [],
+          })
     if (!result.success) throw new Error(result.message)
     return { manager, serviceName, alreadyRunning: !!result.alreadyRunning }
   }
@@ -83,8 +114,12 @@ const createSdkSource = (
   return {
     list: (filters) => project.services.list(toListOptions(filters)),
 
-    start: async (row) => {
-      const { manager, serviceName } = await launch(row, 'start')
+    start: async (row, options) => {
+      const { manager, serviceName } = await launch(
+        row,
+        'start',
+        options?.domains,
+      )
       return confirmRunning(manager, serviceName, 'Started', row)
     },
 
@@ -117,6 +152,38 @@ const createSdkSource = (
       await manager.reconfigureGateway()
       await reconcileQuietly()
       return `✓ ${domain} now routes to ${displayName(row)}`
+    },
+
+    domains: async (row) => {
+      const { manager, serviceName, target } = await resolve(row)
+      if (!target.config.services?.[serviceName]?.http) return []
+      const domains = await manager.listDomains(serviceName)
+      return domains.map(({ domain, assigned, usedBy }) => ({
+        domain,
+        assigned,
+        usedBy: usedBy && describeOwner(usedBy, target.slug),
+      }))
+    },
+
+    assign: async (row, domain) => {
+      const { manager, serviceName, target } = await resolve(row)
+      const result = await manager.assignDomain(serviceName, domain)
+      if (!result.success) throw new Error(result.message)
+      await manager.reconfigureGateway()
+      await reconcileQuietly()
+      const secure = target.config.services?.[serviceName]?.http?.secure
+      const uncovered = secure && !(await findCertForDomain(domain))
+      const warning = uncovered ? ' (no TLS certificate covers it)' : ''
+      return `✓ ${domain} now routes to ${displayName(row)}${warning}`
+    },
+
+    unassign: async (row, domain) => {
+      const { manager, serviceName } = await resolve(row)
+      const result = await manager.unassignDomain(serviceName, domain)
+      if (!result.success) throw new Error(result.message)
+      await manager.reconfigureGateway()
+      await reconcileQuietly()
+      return `✓ ${domain} no longer routes to ${displayName(row)}`
     },
 
     logs: (row, lines) => tailFile(row.service.logPath, lines),

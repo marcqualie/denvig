@@ -245,6 +245,9 @@ export const reconcileServices = async (): Promise<ReconcileResult> => {
         // (domains: []) — without it, the reconciler would re-expand to the
         // configured domains and steal a route the user chose not to take.
         domains: entry.domains,
+        // Several running services can list the same domain. Leave it with
+        // the one it was last assigned to rather than whichever is last here.
+        takeOver: [],
         // Liveness is launchd's job — only re-bootstrap on a real plist
         // change, never just because the process is momentarily down.
         reviveIfNotRunning: false,

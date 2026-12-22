@@ -18,6 +18,7 @@ import {
 import { describeFilters } from './filters.ts'
 
 import type { ServiceRow } from '@denvig/sdk'
+import type { PaletteState } from './palette.ts'
 import type { ServiceFilters } from './types.ts'
 
 export type MessageTone = 'info' | 'success' | 'error'
@@ -37,6 +38,7 @@ export type ViewState = {
   logs: { key: string; lines: string[] } | null
   busy: Map<string, string>
   message: { text: string; tone: MessageTone } | null
+  palette: PaletteState | null
 }
 
 /**

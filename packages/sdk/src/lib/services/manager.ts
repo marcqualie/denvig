@@ -47,6 +47,8 @@ import type { ProjectConfigSchema } from '../../schemas/config.ts'
 
 // Re-export service types from shared types file
 export type {
+  DomainOwner,
+  ServiceDomain,
   ServiceInfo,
   ServiceResponse,
   ServiceResult,
@@ -54,6 +56,8 @@ export type {
 } from '../../types/responses.ts'
 
 import type {
+  DomainOwner,
+  ServiceDomain,
   ServiceInfo,
   ServiceResponse,
   ServiceResult,
@@ -590,6 +594,7 @@ export class ServiceManager {
     options: {
       port: number | undefined
       domains?: string[]
+      takeOver?: string[]
       foreground?: ForegroundRun
     },
   ): Promise<void> {
@@ -597,9 +602,7 @@ export class ServiceManager {
     // The domain set is either the caller-provided override (the CLI's
     // `--domains` flag / SDK `domains` option) or, when omitted, the domains
     // declared in the service config.
-    const configuredDomains = config.http?.domain
-      ? [config.http.domain, ...(config.http.cnames ?? [])]
-      : []
+    const configuredDomains = this.configuredDomains(name)
     // A provided array is honoured verbatim, including an empty one: `[]`
     // means "claim nothing" (run on the port only, don't take over a route).
     // Only an omitted `domains` falls back to the configured domains.
@@ -631,9 +634,9 @@ export class ServiceManager {
     })
 
     // Register gateway routes when the service has both a port and
-    // domain(s). Each domain is claimed unconditionally for this service:
-    // any existing route is taken over and handed back to a running owner
-    // when this service stops.
+    // domain(s). Any existing route is taken over and handed back to a
+    // running owner when this service stops, unless `takeOver` leaves that
+    // domain with the running service currently using it.
     if (effectivePort !== undefined && domains.length > 0) {
       const secure = config.http?.secure ?? false
       // Resolve the cert once per start so all routes for this service
@@ -657,6 +660,10 @@ export class ServiceManager {
         }
       }
       for (const domain of domains) {
+        const mayTakeOver = options.takeOver?.includes(domain) ?? true
+        if (!mayTakeOver && (await this.otherDomainOwner(name, domain))) {
+          continue
+        }
         await setGatewayRoute(domain, {
           project: this.project.id,
           service: name,
@@ -672,6 +679,122 @@ export class ServiceManager {
   }
 
   /**
+   * The other running service a domain is currently routed to, or null when
+   * it's free or already routed to this one.
+   */
+  private async otherDomainOwner(
+    name: string,
+    domain: string,
+  ): Promise<DomainOwner | null> {
+    const route = await getGatewayRoute(domain)
+    if (route?.desiredStatus !== 'running') return null
+    if (route.project === this.project.id && route.service === name) return null
+    const owner = await getServiceState(route.project, route.service)
+    if (owner?.desiredStatus !== 'running') return null
+    if (!owner.domains.includes(domain)) return null
+    return {
+      service: route.service,
+      projectSlug: owner.project?.slug,
+      projectPath: owner.project?.path,
+    }
+  }
+
+  /**
+   * Domains declared for a service in its config.
+   */
+  private configuredDomains(name: string): string[] {
+    const http = this.getServiceConfig(name)?.http
+    return http?.domain ? [http.domain, ...(http.cnames ?? [])] : []
+  }
+
+  /**
+   * Every domain a service declares or has been assigned, with who each one
+   * is currently routed to.
+   */
+  async listDomains(name: string): Promise<ServiceDomain[]> {
+    const state = await getServiceState(this.project.id, name)
+    const recorded = state?.desiredStatus === 'running' ? state.domains : []
+    const domains = new Set([...this.configuredDomains(name), ...recorded])
+    return await Promise.all(
+      [...domains].map(async (domain) => {
+        const route = await getGatewayRoute(domain)
+        return {
+          domain,
+          assigned:
+            route?.desiredStatus === 'running' &&
+            route.project === this.project.id &&
+            route.service === name,
+          usedBy: await this.otherDomainOwner(name, domain),
+        }
+      }),
+    )
+  }
+
+  /**
+   * Route a domain to a service on top of the ones it already has, taking it
+   * over from any other service. A running service isn't restarted; a stopped
+   * one is started.
+   */
+  async assignDomain(name: string, domain: string): Promise<ServiceResult> {
+    return await this.updateDomains(name, domain, (domains) => [
+      ...domains.filter((existing) => existing !== domain),
+      domain,
+    ])
+  }
+
+  /**
+   * Stop routing a domain to a service, handing it back to another running
+   * service that declares it.
+   */
+  async unassignDomain(name: string, domain: string): Promise<ServiceResult> {
+    const result = await this.updateDomains(name, null, (domains) =>
+      domains.filter((existing) => existing !== domain),
+    )
+    if (result.success) {
+      await releaseGatewayRoutesForService(this.project.id, name, [domain])
+    }
+    return result
+  }
+
+  private async updateDomains(
+    name: string,
+    takeOver: string | null,
+    update: (domains: string[]) => string[],
+  ): Promise<ServiceResult> {
+    const resolution = await this.resolveServicePort(name)
+    if (!resolution.success) {
+      return { name, success: false, message: resolution.message }
+    }
+    const state = await getServiceState(this.project.id, name)
+    const current =
+      state?.desiredStatus === 'running'
+        ? state.domains
+        : this.configuredDomains(name)
+    return await this.startService(name, {
+      port: resolution.port,
+      portResolved: true,
+      domains: update(current),
+      takeOver: takeOver ? [takeOver] : [],
+    })
+  }
+
+  /**
+   * The domains a running service was explicitly given when they differ from
+   * the ones its config declared at the time, or undefined when it simply
+   * follows its config. Pass it to `restartService` to keep an assignment.
+   */
+  async domainOverride(name: string): Promise<string[] | undefined> {
+    const state = await getServiceState(this.project.id, name)
+    if (state?.desiredStatus !== 'running') return undefined
+    const http = state.config?.http
+    const declared = http?.domain ? [http.domain, ...(http.cnames ?? [])] : []
+    const followsConfig =
+      declared.length === state.domains.length &&
+      declared.every((domain) => state.domains.includes(domain))
+    return followsConfig ? undefined : state.domains
+  }
+
+  /**
    * Start a specific service.
    *
    * @param options.port - Pre-resolved port to use for this service. When
@@ -684,6 +807,10 @@ export class ServiceManager {
    *   configured domains are used. Pass an empty array to start the service
    *   without claiming any domain (it runs on its port only and does not take
    *   over an existing route).
+   * @param options.takeOver - The only domains that may be taken from another
+   *   running service; others in use are left with their owner but still
+   *   recorded, so they come back when it stops. When omitted, every domain
+   *   is taken over.
    * @param options.reviveIfNotRunning - When the service is already
    *   bootstrapped with an unchanged plist but isn't currently running,
    *   bootout and bootstrap again to kick it (`true`, the default — what an
@@ -698,6 +825,7 @@ export class ServiceManager {
       port?: number
       portResolved?: boolean
       domains?: string[]
+      takeOver?: string[]
       reviveIfNotRunning?: boolean
     },
   ): Promise<ServiceResult> {
@@ -753,6 +881,7 @@ export class ServiceManager {
     await this.recordServiceStart(name, config, {
       port: effectivePort,
       domains: options?.domains,
+      takeOver: options?.takeOver,
     })
 
     // Ensure denvig directories exist
@@ -1039,6 +1168,7 @@ export class ServiceManager {
       port?: number
       portResolved?: boolean
       domains?: string[]
+      takeOver?: string[]
     },
   ): Promise<ServiceResult> {
     const config = this.getServiceConfig(name)

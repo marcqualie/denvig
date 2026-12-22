@@ -2,7 +2,19 @@ import { format } from 'node:util'
 import { type AppOptions, createKeymap, runApp } from 'tui'
 
 import { openUrl } from '../lib/open.ts'
+import {
+  type CommandEffect,
+  filterCommands,
+  type PaletteCommand,
+  parseDomain,
+  serviceCommands,
+} from './commands.ts'
 import { DEFAULT_FILTERS } from './filters.ts'
+import {
+  drawPalette,
+  type PaletteHandlers,
+  type PaletteState,
+} from './palette.ts'
 import {
   drawServices,
   type MessageTone,
@@ -16,15 +28,6 @@ import type { ServiceFilters, ServicesTuiOptions } from './types.ts'
 const LOG_LINES = 500
 const PAGE_SIZE = 10
 
-type Action = 'start' | 'stop' | 'restart' | 'activate'
-
-const VERBS: Record<Action, string> = {
-  start: 'Starting',
-  stop: 'Stopping',
-  restart: 'Restarting',
-  activate: 'Activating',
-}
-
 const keymap = createKeymap([
   { keys: ['up', 'k'], action: 'up' },
   { keys: ['down', 'j'], action: 'down' },
@@ -36,15 +39,20 @@ const keymap = createKeymap([
   { keys: 'r', action: 'restart', description: 'restart' },
   { keys: 'a', action: 'activate', description: 'activate' },
   { keys: 'o', action: 'open', description: 'open' },
-  { keys: 'ctrl+w', action: 'workspace', description: 'workspace' },
-  { keys: 'ctrl+p', action: 'project', description: 'project' },
-  { keys: 'ctrl+g', action: 'global', description: 'global' },
+  { keys: '.', action: 'palette', description: 'commands' },
+  // The filters' keys are shown with their state in the header.
+  { keys: 'ctrl+w', action: 'workspace' },
+  { keys: 'ctrl+p', action: 'project' },
+  { keys: 'ctrl+g', action: 'global' },
   { keys: 'q', action: 'quit', description: 'quit' },
   { keys: 'escape', action: 'quit' },
 ])
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
+
+const displayName = (row: ServiceRow): string =>
+  row.depth === 1 ? `${row.service.name} (${row.label})` : row.service.name
 
 /**
  * Build the services TUI: the app options to run plus the controller that
@@ -65,6 +73,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     logs: null,
     busy: new Map(),
     message: null,
+    palette: null,
   }
 
   let redraw = () => {}
@@ -74,6 +83,9 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
 
   const selectedRow = (): ServiceRow | undefined =>
     state.rows[state.selectedIndex]
+
+  const paletteRow = (): ServiceRow | undefined =>
+    state.rows.find((row) => rowKey(row) === state.palette?.key)
 
   const setMessage = (text: string, tone: MessageTone) => {
     state.message = { text, tone }
@@ -97,6 +109,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
       if (disposed || generation !== listGeneration) return
       state.rows = rows
       state.error = null
+      if (!paletteRow()) state.palette = null
       const previousKey = previous ? rowKey(previous) : null
       const kept = previousKey
         ? rows.findIndex((row) => rowKey(row) === previousKey)
@@ -177,6 +190,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
       state.filters.global = false
     }
     state.rows = []
+    state.palette = null
     state.loaded = false
     state.error = null
     state.selectedIndex = 0
@@ -185,15 +199,18 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     void refreshList()
   }
 
-  const runAction = async (action: Action, row: ServiceRow) => {
+  const runTask = async (
+    row: ServiceRow,
+    verb: string,
+    task: () => Promise<string>,
+  ) => {
     const key = rowKey(row)
-    const name =
-      row.depth === 1 ? `${row.service.name} (${row.label})` : row.service.name
+    const name = displayName(row)
     if (state.busy.has(key)) return
-    state.busy.set(key, VERBS[action])
-    setMessage(`${VERBS[action]} ${name}…`, 'info')
+    state.busy.set(key, verb)
+    setMessage(`${verb} ${name}…`, 'info')
     try {
-      const result = await source[action](row)
+      const result = await task()
       if (!disposed) setMessage(result, 'success')
     } catch (error) {
       if (!disposed) setMessage(`${name}: ${errorMessage(error)}`, 'error')
@@ -219,6 +236,132 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     } catch (error) {
       if (!disposed) setMessage(errorMessage(error), 'error')
     }
+  }
+
+  const runEffect = (row: ServiceRow, effect: CommandEffect) => {
+    switch (effect.type) {
+      case 'start':
+        return runTask(row, 'Starting', () =>
+          source.start(row, { domains: effect.domains }),
+        )
+      case 'stop':
+        return runTask(row, 'Stopping', () => source.stop(row))
+      case 'restart':
+        return runTask(row, 'Restarting', () => source.restart(row))
+      case 'activate':
+        return runTask(row, 'Activating', () => source.activate(row))
+      case 'open':
+        return openService(row)
+      case 'assign':
+        return runTask(row, 'Assigning', () =>
+          source.assign(row, effect.domain),
+        )
+      case 'unassign':
+        return runTask(row, 'Unassigning', () =>
+          source.unassign(row, effect.domain),
+        )
+      case 'enterDomain':
+        if (state.palette) {
+          state.palette.mode = 'domain'
+          state.palette.query = ''
+        }
+    }
+  }
+
+  const openPalette = async (row: ServiceRow) => {
+    const palette: PaletteState = {
+      key: rowKey(row),
+      mode: 'commands',
+      query: '',
+      highlighted: null,
+      domains: null,
+      error: null,
+    }
+    state.palette = palette
+    // The actions are usable straight away; the domains join them once read.
+    try {
+      palette.domains = await source.domains(row)
+    } catch (error) {
+      if (disposed || state.palette !== palette) return
+      setMessage(`Could not load domains: ${errorMessage(error)}`, 'error')
+    }
+    if (!disposed && state.palette === palette) redraw()
+  }
+
+  /**
+   * The palette's matching commands, with the highlight moved to the first
+   * one when what it was on is gone.
+   */
+  const paletteCommands = (): PaletteCommand[] => {
+    const { palette } = state
+    const row = paletteRow()
+    if (!palette || !row) return []
+    const commands = filterCommands(
+      serviceCommands(row, palette.domains),
+      palette.query,
+    )
+    if (!commands.some(({ id }) => id === palette.highlighted)) {
+      palette.highlighted = commands[0]?.id ?? null
+    }
+    return commands
+  }
+
+  const submitDomain = (row: ServiceRow, palette: PaletteState) => {
+    const domain = parseDomain(palette.query)
+    if (!domain) {
+      palette.error = 'Enter a domain like app.localhost'
+      return
+    }
+    state.palette = null
+    void runEffect(
+      row,
+      row.service.status === 'stopped'
+        ? { type: 'start', domains: [domain] }
+        : { type: 'assign', domain },
+    )
+  }
+
+  const paletteHandlers: PaletteHandlers = {
+    onQuery: (query) => {
+      if (!state.palette) return
+      state.palette.query = query
+      state.palette.error = null
+      // Typing starts again from the best match.
+      state.palette.highlighted = null
+    },
+    onMove: (step) => {
+      const { palette } = state
+      if (palette?.mode !== 'commands') return
+      const commands = paletteCommands()
+      if (commands.length === 0) return
+      const at = commands.findIndex(({ id }) => id === palette.highlighted)
+      const next = (at + step + commands.length) % commands.length
+      palette.highlighted = commands[next].id
+    },
+    onSubmit: () => {
+      const { palette } = state
+      const row = paletteRow()
+      if (!palette || !row) return
+      if (palette.mode === 'domain') {
+        submitDomain(row, palette)
+        return
+      }
+      const command = paletteCommands().find(
+        ({ id }) => id === palette.highlighted,
+      )
+      if (!command) return
+      if (command.effect.type !== 'enterDomain') state.palette = null
+      void runEffect(row, command.effect)
+    },
+    onBack: () => {
+      if (state.palette?.mode === 'domain') {
+        state.palette.mode = 'commands'
+        state.palette.query = ''
+        state.palette.error = null
+      } else {
+        state.palette = null
+      }
+    },
   }
 
   const handleAction = (action: string | null): boolean => {
@@ -253,10 +396,8 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
         return true
       case 'toggle':
         if (row) {
-          void runAction(
-            row.service.status === 'stopped' ? 'start' : 'stop',
-            row,
-          )
+          const type = row.service.status === 'stopped' ? 'start' : 'stop'
+          void runEffect(row, { type })
         }
         return true
       case 'restart':
@@ -266,14 +407,17 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
             'info',
           )
         } else if (row) {
-          void runAction('restart', row)
+          void runEffect(row, { type: 'restart' })
         }
         return true
       case 'activate':
-        if (row) void runAction('activate', row)
+        if (row) void runEffect(row, { type: 'activate' })
         return true
       case 'open':
         if (row) void openService(row)
+        return true
+      case 'palette':
+        if (row) void openPalette(row)
         return true
       case 'quit':
         quit()
@@ -284,8 +428,16 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
   }
 
   const app: AppOptions = {
-    view: (frame) => drawServices(frame, state, keymap.help()),
-    keys: (key) => handleAction(keymap.handle(key)),
+    view: (frame) => {
+      drawServices(frame, state, keymap.help())
+      const row = paletteRow()
+      if (state.palette && row) {
+        const commands = paletteCommands()
+        const title = displayName(row)
+        drawPalette(frame, state.palette, title, commands, paletteHandlers)
+      }
+    },
+    keys: (key) => !state.palette && handleAction(keymap.handle(key)),
   }
 
   return {

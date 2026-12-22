@@ -111,7 +111,8 @@ denvig services teardown --global --remove-logs  # Full cleanup
 
 Prefer to navigate rather than type? `denvig services tui` (experimental, Node.js 24+) opens an interactive view: pick a
 service with the arrow keys to see its status and live logs, then press `space` to start/stop, `r` to restart, `a` to
-route its domain to this worktree or `o` to open it in the browser. `ctrl+w`, `ctrl+p` and `ctrl+g` toggle the current worktree, current project and
+route its domain to this worktree or `o` to open it in the browser. Press `.` for every command, including assigning
+individual domains. `ctrl+w`, `ctrl+p` and `ctrl+g` toggle the current worktree, current project and
 global service filters.
 
 Manage services from other projects using the full path:

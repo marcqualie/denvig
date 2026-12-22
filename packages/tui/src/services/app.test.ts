@@ -47,8 +47,9 @@ const fakeSource = (rows: ServiceRow[]) => {
       filters.push(f)
       return f.global ? [row('redis', 'stopped', { label: 'global' })] : rows
     },
-    start: async (r) => {
-      calls.push(`start:${r.service.name}`)
+    start: async (r, options) => {
+      const domains = options?.domains ? `:[${options.domains}]` : ''
+      calls.push(`start:${r.service.name}${domains}`)
       return `Started ${r.service.name}`
     },
     stop: async (r) => {
@@ -62,6 +63,22 @@ const fakeSource = (rows: ServiceRow[]) => {
     activate: async (r) => {
       calls.push(`activate:${r.service.name}`)
       return `Activated ${r.service.name}`
+    },
+    domains: async (r) => [
+      {
+        domain: `${r.service.name}.example.test`,
+        assigned: r.service.status === 'running',
+        usedBy: null,
+      },
+      { domain: 'shared.example.test', assigned: false, usedBy: 'web in main' },
+    ],
+    assign: async (r, domain) => {
+      calls.push(`assign:${r.service.name}:${domain}`)
+      return `Assigned ${domain}`
+    },
+    unassign: async (r, domain) => {
+      calls.push(`unassign:${r.service.name}:${domain}`)
+      return `Unassigned ${domain}`
     },
     logs: async (r) => [
       `${r.service.name} log line 1`,
@@ -345,6 +362,127 @@ describe('createServicesApp', {
     const { bg } = test.cell(selected.x, selected.y)
     ok(bg !== 'default' && bg !== card)
     controller.dispose()
+  })
+
+  describe('command palette', () => {
+    const openPalette = async (rows: ServiceRow[]) => {
+      const context = await setup(rows)
+      context.test.press('.')
+      await flush(context.test)
+      return context
+    }
+
+    it('lists the actions and domains for the selected service', async () => {
+      const { screen, controller } = await openPalette([row('api', 'running')])
+      for (const expected of [
+        'Stop ',
+        'Restart ',
+        'Open in browser',
+        'Unassign api.example.test',
+        'Assign shared.example.test',
+        'used by web in main',
+        'Assign another domain…',
+      ]) {
+        ok(screen().includes(expected), `${expected}\n${screen()}`)
+      }
+      controller.dispose()
+    })
+
+    it('runs the highlighted command and closes', async () => {
+      const { test, calls, screen, controller } = await openPalette([
+        row('api', 'running'),
+      ])
+      test.press('down')
+      test.press('enter')
+      await flush(test)
+      deepStrictEqual(calls, ['restart:api'])
+      ok(!screen().includes('Open in browser'), screen())
+      controller.dispose()
+    })
+
+    it('filters by typing, without triggering the single-key shortcuts', async () => {
+      const { test, calls, quitted, screen, controller } = await openPalette([
+        row('api', 'running'),
+      ])
+      test.type('q r a')
+      await flush(test)
+      ok(screen().includes('No matching commands.'), screen())
+      deepStrictEqual(calls, [])
+      strictEqual(quitted(), false)
+
+      for (let i = 0; i < 5; i++) test.press('backspace')
+      test.type('assign shared')
+      test.press('enter')
+      await flush(test)
+      deepStrictEqual(calls, ['assign:api:shared.example.test'])
+      controller.dispose()
+    })
+
+    it('unassigns a domain the service has', async () => {
+      const { test, calls, controller } = await openPalette([
+        row('api', 'running'),
+      ])
+      test.type('unassign')
+      test.press('enter')
+      await flush(test)
+      deepStrictEqual(calls, ['unassign:api:api.example.test'])
+      controller.dispose()
+    })
+
+    it('assigns a typed domain, rejecting an invalid one', async () => {
+      const { test, calls, screen, controller } = await openPalette([
+        row('api', 'running'),
+      ])
+      test.type('another')
+      test.press('enter')
+      test.type('not a domain;')
+      test.press('enter')
+      await flush(test)
+      ok(screen().includes('Enter a domain like'), screen())
+      deepStrictEqual(calls, [])
+
+      for (let i = 0; i < 13; i++) test.press('backspace')
+      test.type('new.example.test')
+      test.press('enter')
+      await flush(test)
+      deepStrictEqual(calls, ['assign:api:new.example.test'])
+      controller.dispose()
+    })
+
+    it('starts a stopped service on a chosen domain or none', async () => {
+      const { test, calls, controller } = await openPalette([
+        row('worker', 'stopped'),
+      ])
+      test.type('start on shared')
+      test.press('enter')
+      await flush(test)
+      test.press('.')
+      await flush(test)
+      test.type('without')
+      test.press('enter')
+      await flush(test)
+      deepStrictEqual(calls, [
+        'start:worker:[shared.example.test]',
+        'start:worker:[]',
+      ])
+      controller.dispose()
+    })
+
+    it('goes back and closes with escape instead of quitting', async () => {
+      const { test, quitted, screen, controller } = await openPalette([
+        row('api', 'running'),
+      ])
+      test.type('another')
+      test.press('enter')
+      test.press('escape')
+      await flush(test)
+      ok(screen().includes('Open in browser'), screen())
+      test.press('escape')
+      await flush(test)
+      ok(!screen().includes('Open in browser'), screen())
+      strictEqual(quitted(), false)
+      controller.dispose()
+    })
   })
 
   it('quits with q', async () => {

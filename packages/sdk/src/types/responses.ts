@@ -43,6 +43,30 @@ export type ServiceResult = {
 }
 
 /**
+ * The running service a domain is routed to.
+ */
+export type DomainOwner = {
+  service: string
+  projectSlug?: string
+  projectPath?: string
+}
+
+/**
+ * A domain a service declares or has been assigned.
+ */
+export type ServiceDomain = {
+  domain: string
+  /**
+   * Whether the domain is currently routed to the service.
+   */
+  assigned: boolean
+  /**
+   * The other running service the domain is routed to, if any.
+   */
+  usedBy: DomainOwner | null
+}
+
+/**
  * Status of a running service.
  */
 export type ServiceStatus = {

@@ -1063,6 +1063,115 @@ describe('ServiceManager', () => {
       strictEqual(route?.defaultService, true)
     })
 
+    /**
+     * Treat every service as live, so starts only move routes.
+     */
+    const mockLaunchctlLive = (t: any) => {
+      t.mock.restoreAll()
+      mockLaunchctlStart(t)
+      t.mock.method(serviceBackend, 'print', async () => ({
+        label: 'test',
+        pid: 123,
+        state: 'running',
+        status: 'running',
+      }))
+    }
+
+    it('leaves a domain with its running owner when not taking over', async (t) => {
+      const original = createOriginalProject()
+      await seedRunningOriginal(original)
+      const worktree = createWorktreeProject()
+      const manager = new ServiceManager(worktree)
+      mockLaunchctlStart(t)
+
+      await manager.startService('hello', {
+        port: 9001,
+        portResolved: true,
+        domains: ['hello.denvig.me', 'free.denvig.me'],
+        takeOver: [],
+      })
+
+      const taken = await getGatewayRoute('hello.denvig.me')
+      strictEqual(taken?.project, original.id)
+      const free = await getGatewayRoute('free.denvig.me')
+      strictEqual(free?.project, worktree.id)
+      // Still recorded, so it's handed over when the owner stops.
+      const state = await getServiceState(worktree.id, 'hello')
+      deepStrictEqual(state?.domains, ['hello.denvig.me', 'free.denvig.me'])
+    })
+
+    it('assigns one domain without touching others in use', async (t) => {
+      const original = createOriginalProject()
+      const worktree = createWorktreeProject()
+      const manager = new ServiceManager(worktree)
+      mockLaunchctlStart(t)
+      await manager.startService('hello', { port: 9001, portResolved: true })
+      await seedRunningOriginal(original)
+      mockLaunchctlLive(t)
+
+      const result = await manager.assignDomain('hello', 'extra.denvig.me')
+      ok(result.success, result.message)
+      ok(result.alreadyRunning)
+      deepStrictEqual(await manager.listDomains('hello'), [
+        {
+          domain: 'hello.denvig.me',
+          assigned: false,
+          usedBy: {
+            service: 'hello',
+            projectSlug: original.slug,
+            projectPath: original.path,
+          },
+        },
+        { domain: 'extra.denvig.me', assigned: true, usedBy: null },
+      ])
+
+      await manager.assignDomain('hello', 'hello.denvig.me')
+      const route = await getGatewayRoute('hello.denvig.me')
+      strictEqual(route?.project, worktree.id)
+      strictEqual(route?.port, 9001)
+    })
+
+    it('unassigns one domain, handing it back to its running owner', async (t) => {
+      const original = createOriginalProject()
+      await seedRunningOriginal(original)
+      const worktree = createWorktreeProject()
+      const manager = new ServiceManager(worktree)
+      mockLaunchctlStart(t)
+      await manager.startService('hello', {
+        port: 9001,
+        portResolved: true,
+        domains: ['hello.denvig.me', 'extra.denvig.me'],
+      })
+      mockLaunchctlLive(t)
+
+      const result = await manager.unassignDomain('hello', 'hello.denvig.me')
+      ok(result.success, result.message)
+      const handedBack = await getGatewayRoute('hello.denvig.me')
+      strictEqual(handedBack?.project, original.id)
+      strictEqual(handedBack?.port, 8080)
+      const kept = await getGatewayRoute('extra.denvig.me')
+      strictEqual(kept?.project, worktree.id)
+      strictEqual(kept?.desiredStatus, 'running')
+
+      // Nothing else declares this one, so it stops being routed.
+      await manager.unassignDomain('hello', 'extra.denvig.me')
+      const unrouted = await getGatewayRoute('extra.denvig.me')
+      strictEqual(unrouted?.desiredStatus, 'stopped')
+      strictEqual(await manager.getServiceUrl('hello'), 'http://localhost:9001')
+    })
+
+    it('reports a domain override only when it differs from the config', async (t) => {
+      const manager = new ServiceManager(createWorktreeProject())
+      mockLaunchctlStart(t)
+      strictEqual(await manager.domainOverride('hello'), undefined)
+      await manager.startService('hello', { port: 9001, portResolved: true })
+      strictEqual(await manager.domainOverride('hello'), undefined)
+
+      mockLaunchctlLive(t)
+      await manager.unassignDomain('hello', 'hello.denvig.me')
+      deepStrictEqual(await manager.domainOverride('hello'), [])
+    })
+
     it('restart keeps an explicit domain routed', async (t) => {
       const original = createOriginalProject()
       await seedRunningOriginal(original)

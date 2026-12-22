@@ -75,5 +75,8 @@ export type {
   ServiceManagerKind,
 } from './lib/services/backend.ts'
 export type { LaunchctlListItem } from './lib/services/launchctl.ts'
-export type { ServiceManagerProject } from './lib/services/manager.ts'
+export type {
+  DomainOwner,
+  ServiceManagerProject,
+} from './lib/services/manager.ts'
 export type { GatewayRoute } from './lib/services/state.ts'

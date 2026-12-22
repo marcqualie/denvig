@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `services tui` opens an experimental interactive view to browse services, follow their logs and start, stop, restart, activate or open them in the browser with single keys (requires Node.js 24+)
+- `services tui` has a command palette (`.`) for service actions and assigning domains
+
+### Fixed
+
+- A domain shared by several running services stays with the one it was last assigned to
 
 ### Security
 
