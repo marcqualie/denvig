@@ -76,6 +76,10 @@ export type ServicesTuiOptions = {
    */
   filters?: Partial<ServiceFilters>
   /**
+   * Open a URL in the browser. Defaults to the system browser.
+   */
+  openUrl?: (url: string) => Promise<void>
+  /**
    * How often the service list is refreshed, in milliseconds.
    */
   listInterval?: number

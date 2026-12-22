@@ -1,6 +1,7 @@
 import { format } from 'node:util'
 import { type AppOptions, createKeymap, runApp } from 'tui'
 
+import { openUrl } from '../lib/open.ts'
 import { DEFAULT_FILTERS } from './filters.ts'
 import {
   drawServices,
@@ -34,6 +35,7 @@ const keymap = createKeymap([
   { keys: 'space', action: 'toggle', description: 'start/stop' },
   { keys: 'r', action: 'restart', description: 'restart' },
   { keys: 'a', action: 'activate', description: 'activate' },
+  { keys: 'o', action: 'open', description: 'open' },
   { keys: 'ctrl+w', action: 'workspace', description: 'workspace' },
   { keys: 'ctrl+p', action: 'project', description: 'project' },
   { keys: 'ctrl+g', action: 'global', description: 'global' },
@@ -201,6 +203,24 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     if (!disposed) await refreshList()
   }
 
+  const openService = async (row: ServiceRow) => {
+    const { name, status, url } = row.service
+    if (status !== 'running') {
+      setMessage(`${name} is not running. Press space to start it.`, 'info')
+      return
+    }
+    if (!url) {
+      setMessage(`${name} has no URL to open.`, 'info')
+      return
+    }
+    try {
+      await (options.openUrl ?? openUrl)(url)
+      if (!disposed) setMessage(`Opened ${url}`, 'success')
+    } catch (error) {
+      if (!disposed) setMessage(errorMessage(error), 'error')
+    }
+  }
+
   const handleAction = (action: string | null): boolean => {
     const row = selectedRow()
     switch (action) {
@@ -252,6 +272,9 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
       case 'activate':
         if (row) void runAction('activate', row)
         return true
+      case 'open':
+        if (row) void openService(row)
+        return true
       case 'quit':
         quit()
         return true
@@ -289,6 +312,8 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
         }, listInterval),
         setInterval(() => void refreshLogs(), logInterval),
       )
+      // Polling alone shouldn't keep the process alive once the app stops.
+      for (const timer of timers) timer.unref()
       return refreshList()
     },
     dispose: () => {

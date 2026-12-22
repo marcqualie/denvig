@@ -8,6 +8,8 @@ import {
   type Rect,
   type StyleInput,
   split,
+  surfaceFor,
+  surfaceOf,
   text,
   truncate,
   widthOf,
@@ -77,6 +79,9 @@ const statusIcon = (
   }
 }
 
+/**
+ * Draw the title and filter chips over the frame's top edge.
+ */
 const drawHeader = (frame: Frame, rect: Rect, state: ViewState) => {
   const { theme } = frame
   const chips: [string, string, boolean, boolean][] = [
@@ -85,120 +90,308 @@ const drawHeader = (frame: Frame, rect: Rect, state: ViewState) => {
     ['^G', 'global', state.filters.global, true],
   ]
   const chipText = ([key, label, on]: (typeof chips)[number]) =>
-    `${key} ${on ? '◉' : '○'} ${label}`
+    ` ${key} ${on ? '◉' : '○'} ${label} `
   const chipsWidth = chips.reduce(
-    (sum, chip) => sum + widthOf(chipText(chip)) + 2,
+    (sum, chip) => sum + widthOf(chipText(chip)),
     0,
   )
 
   // The filter chips matter more than the title, so the title gives way.
+  const chipsX = Math.max(rect.x + 1, rect.x + rect.columns - chipsWidth - 2)
   const titleRect = {
-    ...rect,
-    columns: Math.max(0, rect.columns - chipsWidth - 1),
+    x: rect.x + 2,
+    y: rect.y,
+    columns: Math.max(0, chipsX - rect.x - 3),
+    rows: 1,
   }
   const x = text(
     frame,
-    rect.x + 1,
+    titleRect.x,
     rect.y,
-    'denvig services',
+    ' denvig services ',
     theme.primary,
     titleRect,
   )
   const where = state.branch
     ? `${state.projectSlug} (${state.branch})`
     : state.projectSlug
-  const room = titleRect.x + titleRect.columns - x - 2
-  if (room > 0) {
-    text(frame, x + 2, rect.y, truncate(where, room), theme.muted, titleRect)
+  const room = titleRect.x + titleRect.columns - x - 1
+  if (room > 1) {
+    const shown = `${truncate(where, room)} `
+    text(frame, x, rect.y, shown, theme.muted, titleRect)
   }
 
-  let cx = Math.max(rect.x, rect.x + rect.columns - chipsWidth)
+  const chipsRect = { ...rect, columns: Math.max(0, rect.columns - 1) }
+  let cx = chipsX
   for (const chip of chips) {
     const [, , on, applies] = chip
-    const style = !applies ? theme.disabled : on ? theme.active : theme.muted
-    cx = text(frame, cx, rect.y, chipText(chip), style, rect) + 2
+    const style = !applies ? theme.disabled : on ? theme.primary : theme.muted
+    cx = text(frame, cx, rect.y, chipText(chip), style, chipsRect)
   }
 }
 
-const drawList = (frame: Frame, rect: Rect, state: ViewState) => {
+/**
+ * One line of the sidebar. Each project is a card: a top edge, a header
+ * naming it, its rows and a bottom edge.
+ */
+export type SidebarLine =
+  | { kind: 'top' | 'bottom'; card: number }
+  | { kind: 'header'; card: number; text: string }
+  | { kind: 'row'; card: number; index: number }
+
+/**
+ * Lay the rows out as sidebar cards. With a `title` every row goes in a single
+ * card under it; without one each project gets its own card, and worktree rows
+ * stay with their project.
+ */
+export const sidebarLines = (
+  rows: readonly ServiceRow[],
+  title?: string,
+): SidebarLine[] => {
+  const lines: SidebarLine[] = []
+  let card = -1
+  let group: string | null = null
+  for (const [index, row] of rows.entries()) {
+    const next: string =
+      title ??
+      (row.depth === 0 ? row.label : (group ?? row.service.project.slug))
+    if (next !== group) {
+      if (group !== null) lines.push({ kind: 'bottom', card })
+      card++
+      lines.push({ kind: 'top', card }, { kind: 'header', card, text: next })
+      group = next
+    }
+    lines.push({ kind: 'row', card, index })
+  }
+  if (group !== null) lines.push({ kind: 'bottom', card })
+  return lines
+}
+
+/**
+ * Scroll just enough to keep the selected line in view, along with the edge
+ * and header of its card when it's the first or last row there.
+ */
+export const scrollToLine = (
+  lines: readonly SidebarLine[],
+  selected: number,
+  offset: number,
+  height: number,
+): number => {
+  const first = lines[selected - 1]?.kind === 'header' ? selected - 2 : selected
+  const last = lines[selected + 1]?.kind === 'bottom' ? selected + 1 : selected
+  const shown = Math.min(Math.max(offset, last - height + 1), first)
+  // In a very short terminal the selected row wins over its card's edges.
+  const next = Math.max(shown, selected - height + 1)
+  return Math.max(0, Math.min(next, lines.length - height))
+}
+
+/**
+ * The host (and port) a running service is reached at, without the scheme.
+ */
+export const serviceHost = (row: ServiceRow): string | null => {
+  if (row.service.status !== 'running' || !row.service.url) return null
+  return row.service.url.replace(/^[a-z]+:\/\//, '').replace(/\/$/, '')
+}
+
+/**
+ * The fills behind cards and behind the selected row. Until the terminal says
+ * what its background is, or when it shows too few colours to tint it, `card`
+ * is null and cards are outlined instead.
+ */
+const cardFills = (
+  frame: Frame,
+): { card: StyleInput | null; selected: StyleInput } => {
+  const card = surfaceOf(frame.theme, frame.tint)
+  if (typeof card?.bg !== 'string' || !card.bg.startsWith('#')) {
+    return { card, selected: frame.theme.selection }
+  }
+  const raised = surfaceFor(card.bg)
+  return {
+    card,
+    selected: typeof raised.bg === 'string' ? surfaceFor(raised.bg) : raised,
+  }
+}
+
+const drawRow = (
+  frame: Frame,
+  rect: Rect,
+  row: ServiceRow,
+  selected: boolean,
+  busy: boolean,
+) => {
   const { theme } = frame
-  const title = ` ${describeFilters(state.filters)} (${state.rows.length}) `
-  const inner = drawBox(frame.cells, rect, {
-    border: 'rounded',
-    style: frame.styles.style(theme.border),
-    title,
-    titleStyle: frame.styles.style(theme.heading),
-  })
-  if (inner.rows <= 0 || inner.columns <= 0) return
+  const fills = cardFills(frame)
+  const under = selected ? fills.selected : (fills.card ?? {})
+  const style = (role: StyleInput): StyleInput => mergeStyles(under, role)
+  paint(frame, rect, under)
+
+  const [icon, iconStyle] = statusIcon(frame, row, busy)
+  const marker = selected ? '▌' : ' '
+  let x = text(frame, rect.x, rect.y, marker, style(theme.primary), rect)
+  if (row.depth === 1) {
+    x = text(frame, x, rect.y, ' ↳ ', style(theme.muted), rect)
+  }
+  x = text(frame, x, rect.y, `${icon} `, style(iconStyle), rect)
+
+  const host = serviceHost(row)
+  const hostWidth = host
+    ? Math.min(widthOf(host), Math.floor(rect.columns / 2))
+    : 0
+  const right = rect.x + rect.columns - (host ? hostWidth + 1 : 0)
+  const nameRect = { ...rect, columns: Math.max(0, right - 1 - rect.x) }
+
+  const name = truncate(
+    row.service.name,
+    Math.max(0, nameRect.columns - x + rect.x),
+  )
+  x = text(
+    frame,
+    x,
+    rect.y,
+    name,
+    style(selected ? { bold: true } : {}),
+    nameRect,
+  )
+  const note = row.sharedFrom
+    ? `shared · ${row.sharedFrom}`
+    : row.depth === 1
+      ? row.label
+      : ''
+  const noteRoom = nameRect.x + nameRect.columns - x - 1
+  if (note && noteRoom > 1) {
+    text(
+      frame,
+      x + 1,
+      rect.y,
+      truncate(note, noteRoom),
+      style(theme.muted),
+      nameRect,
+    )
+  }
+
+  if (host) {
+    const owned = ownsDomain(row)
+    text(
+      frame,
+      right,
+      rect.y,
+      truncate(host, hostWidth),
+      style(owned ? theme.info : theme.muted),
+      rect,
+    )
+  }
+}
+
+/**
+ * Draw one line of a card. Filled cards use half blocks for their edges, which
+ * softens the corners and leaves a gap between one card and the next.
+ */
+const drawCardLine = (
+  frame: Frame,
+  rect: Rect,
+  kind: SidebarLine['kind'],
+  fill: StyleInput | null,
+) => {
+  if (fill && kind !== 'top' && kind !== 'bottom') {
+    paint(frame, rect, fill)
+    return
+  }
+  const middle = Math.max(0, rect.columns - 2)
+  const line = (left: string, between: string, right: string) =>
+    `${left}${between.repeat(middle)}${right}`
+  const glyphs = fill
+    ? { top: line('▗', '▄', '▖'), bottom: line('▝', '▀', '▘') }
+    : { top: line('╭', '─', '╮'), bottom: line('╰', '─', '╯') }
+  const drawn =
+    kind === 'top' || kind === 'bottom' ? glyphs[kind] : line('│', ' ', '│')
+  const style = fill ? { fg: fill.bg } : frame.theme.muted
+  text(frame, rect.x, rect.y, drawn, style, rect)
+}
+
+const drawScrollbar = (
+  frame: Frame,
+  rect: Rect,
+  offset: number,
+  total: number,
+) => {
+  if (total <= rect.rows) return
+  const { theme, glyphs } = frame
+  const size = Math.max(1, Math.round((rect.rows * rect.rows) / total))
+  const start = Math.round((offset / (total - rect.rows)) * (rect.rows - size))
+  for (let line = 0; line < rect.rows; line++) {
+    const inView = line >= start && line < start + size
+    const glyph = inView ? glyphs.scrollThumb : glyphs.scrollTrack
+    text(frame, rect.x, rect.y + line, glyph, theme.muted, rect)
+  }
+}
+
+const emptyText = (state: ViewState): string => {
+  if (!state.loaded) return 'Loading services…'
+  if (state.error) return 'Failed to load services.'
+  return state.filters.global
+    ? 'No global services configured.'
+    : 'No services configured.'
+}
+
+/**
+ * Draw the services as cards: one per project when several projects are
+ * shown, otherwise a single one titled with what the filters show.
+ */
+const drawSidebar = (frame: Frame, rect: Rect, state: ViewState) => {
+  if (rect.rows <= 0 || rect.columns <= 2) return
+  const { theme } = frame
+  const { card: fill } = cardFills(frame)
+  const title = describeFilters(state.filters)
+  const drawLabel = (lineRect: Rect, value: string, role: StyleInput) =>
+    text(
+      frame,
+      lineRect.x + 2,
+      lineRect.y,
+      truncate(value, Math.max(0, lineRect.columns - 4)),
+      mergeStyles(fill ?? {}, role),
+      lineRect,
+    )
 
   if (state.rows.length === 0) {
-    const empty = !state.loaded
-      ? 'Loading services…'
-      : state.error
-        ? 'Failed to load services.'
-        : state.filters.global
-          ? 'No global services configured.'
-          : 'No services configured.'
-    text(frame, inner.x + 1, inner.y, empty, theme.muted, inner)
+    const kinds = ['top', 'header', 'row', 'bottom'] as const
+    for (const [index, kind] of kinds.slice(0, rect.rows).entries()) {
+      const lineRect = { ...rect, y: rect.y + index, rows: 1 }
+      drawCardLine(frame, lineRect, kind, fill)
+      if (kind === 'header') drawLabel(lineRect, title, theme.heading)
+      if (kind === 'row') drawLabel(lineRect, emptyText(state), theme.muted)
+    }
     return
   }
 
-  // Keep the selection in view.
-  if (state.selectedIndex < state.offset) state.offset = state.selectedIndex
-  if (state.selectedIndex >= state.offset + inner.rows) {
-    state.offset = state.selectedIndex - inner.rows + 1
-  }
-  state.offset = Math.max(
-    0,
-    Math.min(state.offset, state.rows.length - inner.rows),
+  const multiple = !state.filters.project && !state.filters.global
+  const lines = sidebarLines(state.rows, multiple ? undefined : title)
+  const selectedLine = lines.findIndex(
+    (line) => line.kind === 'row' && line.index === state.selectedIndex,
   )
+  const selectedCard = lines[selectedLine]?.card
+  state.offset = scrollToLine(lines, selectedLine, state.offset, rect.rows)
 
-  const showProject = !state.filters.project && !state.filters.global
-  for (let line = 0; line < inner.rows; line++) {
-    const index = state.offset + line
-    const row = state.rows[index]
-    if (!row) break
-    const y = inner.y + line
-    const selected = index === state.selectedIndex
-    const lineRect = { x: inner.x, y, columns: inner.columns, rows: 1 }
-    const style = (role: StyleInput): StyleInput =>
-      selected ? mergeStyles(theme.selection, role) : role
-    if (selected) paint(frame, lineRect, theme.selection)
-
-    const busy = state.busy.has(rowKey(row))
-    const [icon, iconStyle] = statusIcon(frame, row, busy)
-    const indent = row.depth === 1 ? '  ↳ ' : ' '
-    let x = text(frame, inner.x, y, indent, style({}), lineRect)
-    x = text(frame, x, y, `${icon} `, style(iconStyle), lineRect)
-
-    const label = row.sharedFrom
-      ? `shared · ${row.sharedFrom}`
-      : row.depth === 1 || showProject
-        ? row.label
-        : ''
-    const marker = ownsDomain(row) ? ' ◆' : ''
-    const labelWidth = label
-      ? Math.min(widthOf(label), Math.floor(inner.columns / 2))
-      : 0
-    const nameRoom = inner.x + inner.columns - x - labelWidth - 2
-    const name = truncate(
-      row.service.name,
-      Math.max(0, nameRoom - widthOf(marker)),
-    )
-    x = text(frame, x, y, name, style(selected ? { bold: true } : {}), lineRect)
-    if (marker) text(frame, x, y, marker, style(theme.primary), lineRect)
-    if (label) {
-      const shown = truncate(label, labelWidth)
-      text(
+  const visible = lines.slice(state.offset, state.offset + rect.rows)
+  for (const [index, line] of visible.entries()) {
+    const lineRect = { ...rect, y: rect.y + index, rows: 1 }
+    drawCardLine(frame, lineRect, line.kind, fill)
+    if (line.kind === 'header') {
+      const current = line.card === selectedCard
+      drawLabel(lineRect, line.text, current ? theme.primary : theme.heading)
+    }
+    const row = line.kind === 'row' ? state.rows[line.index] : undefined
+    if (row) {
+      drawRow(
         frame,
-        inner.x + inner.columns - widthOf(shown) - 1,
-        y,
-        shown,
-        style(theme.muted),
-        lineRect,
+        { ...lineRect, x: rect.x + 1, columns: rect.columns - 2 },
+        row,
+        row === state.rows[state.selectedIndex],
+        state.busy.has(rowKey(row)),
       )
     }
   }
+  const scrollRect = { ...rect, x: rect.x + rect.columns, columns: 1 }
+  drawScrollbar(frame, scrollRect, state.offset, lines.length)
 }
 
 type Field = [label: string, value: string, style?: StyleInput]
@@ -236,25 +429,17 @@ const statusText = (row: ServiceRow, busyVerb: string | undefined) => {
   return 'stopped'
 }
 
-const drawDetail = (frame: Frame, rect: Rect, state: ViewState) => {
+const drawDetail = (frame: Frame, inner: Rect, state: ViewState) => {
   const { theme } = frame
   const row = state.rows[state.selectedIndex]
-  const inner = drawBox(frame.cells, rect, {
-    border: 'rounded',
-    style: frame.styles.style(theme.border),
-    title: row ? ` ${row.service.name} ` : ' Service ',
-    titleStyle: frame.styles.style(theme.heading),
-  })
   if (inner.rows <= 0 || inner.columns <= 0) return
+  // The first line lines up with the first card's header.
+  const titleY = inner.y + 1
   if (!row) {
-    text(
-      frame,
-      inner.x + 1,
-      inner.y,
-      'No service selected.',
-      theme.muted,
-      inner,
-    )
+    if (state.loaded) {
+      const none = 'No service selected.'
+      text(frame, inner.x + 1, titleY, none, theme.muted, inner)
+    }
     return
   }
 
@@ -298,7 +483,7 @@ const drawDetail = (frame: Frame, rect: Rect, state: ViewState) => {
       fields.push(['Local', service.localUrl])
     }
     if (ownsDomain(row)) {
-      fields.push(['Domain', '◆ routed to this checkout', theme.primary])
+      fields.push(['Domain', 'routed to this checkout', theme.primary])
     }
   } else {
     if (service.port !== null) fields.push(['Port', String(service.port)])
@@ -322,7 +507,9 @@ const drawDetail = (frame: Frame, rect: Rect, state: ViewState) => {
     fields.push(['Logs', service.logPath])
   }
 
-  let y = drawFields(frame, inner, inner.y, fields)
+  const name = truncate(service.name, Math.max(0, inner.columns - 2))
+  text(frame, inner.x + 1, titleY, name, theme.heading, inner)
+  let y = drawFields(frame, inner, titleY + 2, fields)
 
   if (!running) {
     if (y + 1 < inner.y + inner.rows) {
@@ -341,8 +528,8 @@ const drawDetail = (frame: Frame, rect: Rect, state: ViewState) => {
   // Log stream below the fields.
   y++
   if (y >= inner.y + inner.rows) return
-  const rule = `── logs ${'─'.repeat(Math.max(0, inner.columns - 9))}`
-  text(frame, inner.x, y, rule, theme.muted, inner)
+  const rule = `logs ${'─'.repeat(Math.max(0, inner.columns - 7))}`
+  text(frame, inner.x + 1, y, rule, theme.muted, inner)
   y++
   const logRect = {
     x: inner.x,
@@ -380,6 +567,9 @@ const drawDetail = (frame: Frame, rect: Rect, state: ViewState) => {
   }
 }
 
+/**
+ * Draw the last message over the frame's bottom edge.
+ */
 const drawMessage = (frame: Frame, rect: Rect, state: ViewState) => {
   const { theme } = frame
   const message = state.error
@@ -394,39 +584,38 @@ const drawMessage = (frame: Frame, rect: Rect, state: ViewState) => {
         : theme.info
   text(
     frame,
-    rect.x + 1,
+    rect.x + 2,
     rect.y,
-    truncate(message.text, rect.columns - 2),
+    ` ${truncate(message.text, Math.max(0, rect.columns - 6))} `,
     style,
     rect,
   )
 }
 
 /**
- * Draw the whole services screen: header, list, detail pane, message line and
- * key help.
+ * Draw the whole services screen: a frame holding the sidebar of service cards
+ * and the selected service's detail, with the key help below it.
  */
 export const drawServices = (
   frame: Frame,
   state: ViewState,
   help: readonly KeyHelpEntry[],
 ) => {
-  const [header, body, message, footer] = split(
-    frame.rect,
-    'rows',
-    [1, -1, 1, 1],
+  const [outer, footer] = split(frame.rect, 'rows', [-1, 1])
+  const inner = drawBox(frame.cells, outer, {
+    border: 'rounded',
+    style: frame.styles.style(frame.theme.muted),
+  })
+  drawHeader(frame, outer, state)
+  const [sidebar, detail] = split(
+    { ...inner, x: inner.x + 1, columns: Math.max(0, inner.columns - 2) },
+    'columns',
+    [{ percent: 38, min: 28, max: 56 }, { grow: 1 }],
+    2,
   )
-  drawHeader(frame, header, state)
-  const [list, detail] = split(body, 'columns', [
-    { percent: 38, min: 28, max: 56 },
-    { grow: 1 },
-  ])
-  drawList(frame, list, state)
+  drawSidebar(frame, sidebar, state)
   drawDetail(frame, detail, state)
-  drawMessage(frame, message, state)
-  drawHelp(
-    frame,
-    { ...footer, x: footer.x + 1, columns: footer.columns - 1 },
-    help,
-  )
+  drawMessage(frame, { ...outer, y: outer.y + outer.rows - 1, rows: 1 }, state)
+  const helpRect = { ...footer, x: footer.x + 1, columns: footer.columns - 1 }
+  drawHelp(frame, helpRect, help)
 }
