@@ -281,7 +281,7 @@ importers:
         specifier: workspace:*
         version: link:../sdk
       tui:
-        specifier: '>=0.5.2 <0.6.0'
+        specifier: 0.5.2
         version: 0.5.2
     devDependencies:
       '@denvig/tsconfig':
