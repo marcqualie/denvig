@@ -65,7 +65,9 @@ const REGISTRY_FETCHERS: Record<
   },
   npm: async (name, noCache) => {
     const info = await fetchNpmPackageInfo(name, noCache)
-    return info ? { ecosystem: 'npm', name, ...info } : null
+    if (!info) return null
+    const { versions, latest, versionDates } = info
+    return { ecosystem: 'npm', name, versions, latest, versionDates }
   },
   jsr: async (name, noCache) => {
     const info = await fetchJsrPackageInfo(name, noCache)

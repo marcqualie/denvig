@@ -74,6 +74,7 @@ export type NpmPackageInfo = {
   versions: string[]
   latest: string
   versionDates?: Record<string, string>
+  deprecatedVersions?: string[]
 }
 
 /**
@@ -89,8 +90,8 @@ const readCache = async (
   try {
     const content = await readFile(filePath, 'utf-8')
     const data = JSON.parse(content) as NpmPackageInfo
-    // Invalidate cache entries missing versionDates
-    if (!data.versionDates) return null
+    // Invalidate cache entries written before these fields existed
+    if (!data.versionDates || !data.deprecatedVersions) return null
     return data
   } catch {
     return null
@@ -130,7 +131,7 @@ export const fetchNpmPackageInfo = async (
 
   try {
     const data = await fetchRegistryJson<{
-      versions: Record<string, unknown>
+      versions: Record<string, { deprecated?: string | boolean }>
       'dist-tags': { latest: string }
       time?: Record<string, string>
     }>(`https://registry.npmjs.com/${encodeURIComponent(packageName)}`, {
@@ -140,6 +141,11 @@ export const fetchNpmPackageInfo = async (
 
     const versions = Object.keys(data.versions)
     const latest = data['dist-tags']?.latest || versions[versions.length - 1]
+
+    // Un-deprecating a version leaves an empty message behind
+    const deprecatedVersions = versions.filter(
+      (version) => data.versions[version].deprecated,
+    )
 
     // Extract publish dates for each version
     const versionDates: Record<string, string> = {}
@@ -151,7 +157,12 @@ export const fetchNpmPackageInfo = async (
       }
     }
 
-    const result: NpmPackageInfo = { versions, latest, versionDates }
+    const result: NpmPackageInfo = {
+      versions,
+      latest,
+      versionDates,
+      deprecatedVersions,
+    }
 
     // Write to cache
     await writeCache(packageName, result)
