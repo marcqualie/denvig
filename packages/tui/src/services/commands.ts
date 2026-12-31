@@ -1,5 +1,7 @@
 import { homedir } from 'node:os'
 
+import { matchesQuery } from './search.ts'
+
 import type { ServiceRow } from '@denvig/sdk'
 import type { ServiceCheckout, ServiceDomain } from './types.ts'
 
@@ -174,11 +176,9 @@ export const filterCommands = (
   commands: readonly PaletteCommand[],
   query: string,
 ): PaletteCommand[] => {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   return commands.filter(({ label, group, hint }) => {
-    const searched =
-      `${label} ${group} ${group === 'Copy' ? '' : hint}`.toLowerCase()
-    return words.every((word) => searched.includes(word))
+    const searched = group === 'Copy' ? '' : hint
+    return matchesQuery(`${label} ${group} ${searched}`, query)
   })
 }
 

@@ -538,6 +538,113 @@ describe('createServicesApp', {
     })
   })
 
+  describe('search', () => {
+    const listed = (test: ReturnType<typeof createTestApp>) =>
+      test
+        .screen()
+        .map((line) => line.slice(2, 45))
+        .filter((line) => /[●○]/.test(line))
+        .map(
+          (line) =>
+            line
+              .replace(/[│▌]/g, '')
+              .trim()
+              .split(/\s{2,}/)[0],
+        )
+
+    const services = () => [
+      row('api', 'running'),
+      row('queue', 'stopped'),
+      row('worker', 'stopped'),
+    ]
+
+    it('narrows the list while typing, without triggering shortcuts', async () => {
+      const { test, calls, screen, quitted, controller } = await setup(
+        services(),
+      )
+      test.press('/')
+      ok(screen().includes('Search services…'), screen())
+      test.type('q')
+      await flush(test)
+      deepStrictEqual(listed(test), ['○ queue'])
+      ok(screen().includes('1/3'), screen())
+      ok(screen().includes('pnpm queue'), screen())
+      strictEqual(quitted(), false)
+      deepStrictEqual(calls, [])
+
+      test.press('backspace')
+      await flush(test)
+      strictEqual(listed(test).length, 3)
+      // The selection stays on the service that was found.
+      ok(screen().includes('pnpm queue'), screen())
+      controller.dispose()
+    })
+
+    it('keeps the filter with enter, so the keys act on the match', async () => {
+      const { test, calls, screen, quitted, controller } = await setup(
+        services(),
+      )
+      test.press('/')
+      test.type('work')
+      test.press('enter')
+      test.press('space')
+      await flush(test)
+      deepStrictEqual(calls, ['start:worker'])
+      deepStrictEqual(listed(test), ['○ worker'])
+      ok(screen().includes('/ work'), screen())
+
+      // Pressing / again carries on from what was typed.
+      test.press('/')
+      test.type('x')
+      await flush(test)
+      ok(screen().includes('No services match.'), screen())
+      ok(screen().includes('0/3'), screen())
+      test.press('backspace')
+      test.press('enter')
+
+      test.press('escape')
+      await flush(test)
+      strictEqual(listed(test).length, 3)
+      strictEqual(quitted(), false)
+      test.press('escape')
+      strictEqual(quitted(), true)
+      controller.dispose()
+    })
+
+    it('moves through the matches while typing', async () => {
+      const { test, screen, controller } = await setup(services())
+      test.press('/')
+      test.type('e')
+      test.press('down')
+      await flush(test)
+      deepStrictEqual(listed(test), ['● api', '○ queue', '○ worker'])
+      ok(screen().includes('pnpm queue'), screen())
+      test.press('escape')
+      await flush(test)
+      ok(!screen().includes('3/3'), screen())
+      ok(screen().includes('pnpm queue'), screen())
+      controller.dispose()
+    })
+
+    it('stays on while the filters change and the list refreshes', async () => {
+      const { test, screen, controller } = await setup(twoProjects())
+      test.press('/')
+      test.type('beta')
+      test.press('enter')
+      await flush(test)
+      ok(screen().includes('No services match.'), screen())
+      test.press('ctrl+p')
+      await flush(test)
+      deepStrictEqual(listed(test), ['○ worker'])
+      ok(screen().includes('owner/beta'), screen())
+      ok(!screen().includes('owner/alpha'), screen())
+      await controller.refresh()
+      await flush(test)
+      deepStrictEqual(listed(test), ['○ worker'])
+      controller.dispose()
+    })
+  })
+
   it('quits with q', async () => {
     const { test, quitted, controller } = await setup([row('api', 'running')])
     test.press('q')

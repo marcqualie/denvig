@@ -1,7 +1,12 @@
 import { deepStrictEqual, strictEqual } from 'node:assert'
 import { describe, it } from 'node:test'
 
-import { scrollToLine, serviceHost, sidebarLines } from './view.ts'
+import {
+  projectNames,
+  scrollToLine,
+  serviceHost,
+  sidebarLines,
+} from './view.ts'
 
 import type { ServiceRow } from '@denvig/sdk'
 
@@ -90,6 +95,18 @@ describe('sidebarLines', () => {
       index: 1,
       nested: true,
     })
+  })
+
+  it('keeps a row in its own card when a search hides the ones above', () => {
+    const local = row('feature-x', 1, { project: project('local:/b/feature') })
+    const other = row('owner/a')
+    const names = projectNames([other, row('local:/b'), local])
+    deepStrictEqual(sidebarLines([other, local], undefined, names).slice(4), [
+      { kind: 'top', card: 1 },
+      { kind: 'header', card: 1, text: 'local:/b' },
+      { kind: 'row', card: 1, index: 1, nested: false },
+      { kind: 'bottom', card: 1 },
+    ])
   })
 
   it('has no lines without rows', () => {

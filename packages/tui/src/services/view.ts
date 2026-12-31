@@ -2,6 +2,8 @@ import {
   drawBox,
   drawHelp,
   type Frame,
+  Input,
+  type Key,
   type KeyHelpEntry,
   mergeStyles,
   paint,
@@ -30,7 +32,15 @@ export type ViewState = {
   projectSlug: string
   branch?: string
   filters: ServiceFilters
+  /**
+   * Every service the filters list, and the ones of those the search matches.
+   */
+  allRows: ServiceRow[]
   rows: ServiceRow[]
+  /**
+   * What the list is narrowed to. `typing` while its field takes the keys.
+   */
+  search: { query: string; typing: boolean } | null
   loaded: boolean
   error: string | null
   selectedIndex: number
@@ -39,6 +49,11 @@ export type ViewState = {
   busy: Map<string, string>
   message: { text: string; tone: MessageTone } | null
   palette: PaletteState | null
+}
+
+export type SearchHandlers = {
+  onQuery: (query: string) => void
+  onKey: (key: Key) => boolean
 }
 
 /**
@@ -157,31 +172,42 @@ export type SidebarLine =
     }
 
 /**
- * The project a row belongs to, given the one before it. Worktrees share their
- * project's slug, except in projects without a git remote, where slugs come
- * from paths and the row belongs with the project above.
+ * The project each row belongs to. Worktrees share their project's slug,
+ * except in projects without a git remote, where slugs come from paths and the
+ * row belongs with the project above. That takes the whole list, before a
+ * search leaves rows out.
  */
-const projectOf = (row: ServiceRow, previous: string | null): string => {
-  if (row.depth === 0) return row.label
-  const { slug } = row.service.project
-  return slug.startsWith('local:') ? (previous ?? slug) : slug
+export const projectNames = (
+  rows: readonly ServiceRow[],
+): Map<ServiceRow, string> => {
+  const names = new Map<ServiceRow, string>()
+  let previous: string | null = null
+  for (const row of rows) {
+    const { slug } = row.service.project
+    const own: string = row.depth === 0 ? row.label : slug
+    const inherits = row.depth === 1 && slug.startsWith('local:')
+    previous = inherits ? (previous ?? own) : own
+    names.set(row, previous)
+  }
+  return names
 }
 
 /**
  * Lay the rows out as sidebar cards. With a `title` every row goes in a single
  * card under it; without one each project gets its own card, and worktree rows
- * stay with their project.
+ * stay with their project. `projects` names the project of each row.
  */
 export const sidebarLines = (
   rows: readonly ServiceRow[],
   title?: string,
+  projects = projectNames(rows),
 ): SidebarLine[] => {
   const lines: SidebarLine[] = []
   let card = -1
   let group: string | null = null
   let parent: string | null = null
   for (const [index, row] of rows.entries()) {
-    const next: string = title ?? projectOf(row, group)
+    const next: string = title ?? projects.get(row) ?? row.label
     if (next !== group) {
       parent = null
       if (group !== null) lines.push({ kind: 'bottom', card })
@@ -341,6 +367,7 @@ const drawScrollbar = (
 const emptyText = (state: ViewState): string => {
   if (!state.loaded) return 'Loading services…'
   if (state.error) return 'Failed to load services.'
+  if (state.allRows.length > 0) return 'No services match.'
   return state.filters.global
     ? 'No global services configured.'
     : 'No services configured.'
@@ -377,7 +404,11 @@ const drawSidebar = (frame: Frame, rect: Rect, state: ViewState) => {
   }
 
   const multiple = !state.filters.project && !state.filters.global
-  const lines = sidebarLines(state.rows, multiple ? undefined : title)
+  const lines = sidebarLines(
+    state.rows,
+    multiple ? undefined : title,
+    projectNames(state.allRows),
+  )
   const selectedLine = lines.findIndex(
     (line) => line.kind === 'row' && line.index === state.selectedIndex,
   )
@@ -408,6 +439,43 @@ const drawSidebar = (frame: Frame, rect: Rect, state: ViewState) => {
   }
   const scrollRect = { ...rect, x: rect.x + rect.columns, columns: 1 }
   drawScrollbar(frame, scrollRect, state.offset, lines.length)
+}
+
+/**
+ * Draw the search above the cards: a field while typing, otherwise what the
+ * list is narrowed to, so it's clear why services are missing.
+ */
+const drawSearch = (
+  frame: Frame,
+  rect: Rect,
+  state: ViewState,
+  handlers: SearchHandlers,
+) => {
+  const { search } = state
+  if (!search) return
+  const { theme } = frame
+  const count = `${state.rows.length}/${state.allRows.length}`
+  const countX = rect.x + rect.columns - widthOf(count) - 1
+  text(frame, countX, rect.y, count, theme.muted, rect)
+  const x = text(frame, rect.x + 1, rect.y, '/ ', theme.primary, rect)
+  const field = { ...rect, x, columns: Math.max(0, countX - x - 1), rows: 1 }
+  if (!search.typing) {
+    text(frame, x, rect.y, truncate(search.query, field.columns), {}, field)
+    return
+  }
+  Input.Root(
+    frame,
+    {
+      id: 'services-search',
+      label: 'Search services',
+      value: search.query,
+      placeholder: 'Search services…',
+      autoFocus: true,
+      onValueChange: handlers.onQuery,
+      onKey: handlers.onKey,
+    },
+    (input) => Input.Field(input, field),
+  )
 }
 
 type Field = [label: string, value: string, style?: StyleInput]
@@ -616,6 +684,7 @@ export const drawServices = (
   frame: Frame,
   state: ViewState,
   help: readonly KeyHelpEntry[],
+  searchHandlers: SearchHandlers,
 ) => {
   const [outer, footer] = split(frame.rect, 'rows', [-1, 1])
   const inner = drawBox(frame.cells, outer, {
@@ -629,7 +698,17 @@ export const drawServices = (
     [{ percent: 38, min: 28, max: 56 }, { grow: 1 }],
     2,
   )
-  drawSidebar(frame, sidebar, state)
+  drawSearch(frame, { ...sidebar, rows: 1 }, state, searchHandlers)
+  const searchRows = state.search ? 1 : 0
+  drawSidebar(
+    frame,
+    {
+      ...sidebar,
+      y: sidebar.y + searchRows,
+      rows: sidebar.rows - searchRows,
+    },
+    state,
+  )
   drawDetail(frame, detail, state)
   drawMessage(frame, { ...outer, y: outer.y + outer.rows - 1, rows: 1 }, state)
   const helpRect = { ...footer, x: footer.x + 1, columns: footer.columns - 1 }

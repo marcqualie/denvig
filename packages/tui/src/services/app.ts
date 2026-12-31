@@ -1,5 +1,12 @@
 import { format } from 'node:util'
-import { type AppOptions, createKeymap, type Frame, runApp } from 'tui'
+import {
+  type AppOptions,
+  createKeymap,
+  type Frame,
+  type Key,
+  type KeyHelpEntry,
+  runApp,
+} from 'tui'
 
 import { copyText } from '../lib/clipboard.ts'
 import { openUrl } from '../lib/open.ts'
@@ -16,10 +23,12 @@ import {
   type PaletteHandlers,
   type PaletteState,
 } from './palette.ts'
+import { searchRows } from './search.ts'
 import {
   drawServices,
   type MessageTone,
   rowKey,
+  type SearchHandlers,
   type ViewState,
 } from './view.ts'
 
@@ -41,13 +50,32 @@ const keymap = createKeymap([
   { keys: 'a', action: 'activate', description: 'activate' },
   { keys: 'o', action: 'open', description: 'open' },
   { keys: '.', action: 'palette', description: 'commands' },
+  { keys: '/', action: 'search', description: 'search' },
   // The filters' keys are shown with their state in the header.
   { keys: 'ctrl+w', action: 'workspace' },
   { keys: 'ctrl+p', action: 'project' },
   { keys: 'ctrl+g', action: 'global' },
   { keys: 'q', action: 'quit', description: 'quit' },
-  { keys: 'escape', action: 'quit' },
+  { keys: 'escape', action: 'back' },
 ])
+
+/**
+ * The help while typing a search, when the keys above are text.
+ */
+const SEARCH_HELP: KeyHelpEntry[] = [
+  { keys: ['up', 'down'], action: 'move', description: 'move' },
+  { keys: ['enter'], action: 'keep', description: 'keep filter' },
+  { keys: ['escape'], action: 'clear', description: 'clear' },
+]
+
+/**
+ * What escape does while a search narrows the list.
+ */
+const CLEAR_HELP: KeyHelpEntry = {
+  keys: ['escape'],
+  action: 'back',
+  description: 'clear search',
+}
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
@@ -66,7 +94,9 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     projectSlug: options.projectSlug,
     branch: options.branch,
     filters: { ...DEFAULT_FILTERS, ...options.filters },
+    allRows: [],
     rows: [],
+    search: null,
     loaded: false,
     error: null,
     selectedIndex: 0,
@@ -87,11 +117,26 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     state.rows[state.selectedIndex]
 
   const paletteRow = (): ServiceRow | undefined =>
-    state.rows.find((row) => rowKey(row) === state.palette?.key)
+    state.allRows.find((row) => rowKey(row) === state.palette?.key)
 
   const setMessage = (text: string, tone: MessageTone) => {
     state.message = { text, tone }
     redraw()
+  }
+
+  /**
+   * Narrow the list to what the search matches, keeping the selection on the
+   * same service when it's still there.
+   */
+  const applySearch = (fallback = 0) => {
+    const previous = selectedRow()
+    const previousKey = previous && rowKey(previous)
+    state.rows = searchRows(state.allRows, state.search?.query ?? '', {
+      byProject: !state.filters.project && !state.filters.global,
+    })
+    const kept = state.rows.findIndex((row) => rowKey(row) === previousKey)
+    state.selectedIndex =
+      kept >= 0 ? kept : Math.max(0, Math.min(fallback, state.rows.length - 1))
   }
 
   let listGeneration = 0
@@ -105,21 +150,13 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
   const refreshList = async (): Promise<void> => {
     const generation = ++listGeneration
     listInFlight = true
-    const previous = selectedRow()
     try {
       const rows = await source.list(state.filters)
       if (disposed || generation !== listGeneration) return
-      state.rows = rows
+      state.allRows = rows
       state.error = null
       if (!paletteRow()) state.palette = null
-      const previousKey = previous ? rowKey(previous) : null
-      const kept = previousKey
-        ? rows.findIndex((row) => rowKey(row) === previousKey)
-        : -1
-      state.selectedIndex =
-        kept >= 0
-          ? kept
-          : Math.max(0, Math.min(state.selectedIndex, rows.length - 1))
+      applySearch(state.selectedIndex)
     } catch (error) {
       if (disposed || generation !== listGeneration) return
       state.error = errorMessage(error)
@@ -191,6 +228,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     if (filter !== 'global' && state.filters.global) {
       state.filters.global = false
     }
+    state.allRows = []
     state.rows = []
     state.palette = null
     state.loaded = false
@@ -391,6 +429,32 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     },
   }
 
+  const setSearch = (search: ViewState['search']) => {
+    state.search = search
+    applySearch()
+    void refreshLogs()
+  }
+
+  const searchHandlers: SearchHandlers = {
+    onQuery: (query) => setSearch({ query, typing: true }),
+    onKey: (key: Key) => {
+      const { search } = state
+      if (key.name === 'escape') setSearch(null)
+      else if (key.name === 'enter') {
+        // Nothing typed is the same as not searching.
+        setSearch(search?.query.trim() ? { ...search, typing: false } : null)
+      } else if (['up', 'down', 'pageup', 'pagedown'].includes(key.name)) {
+        return handleAction(keymap.handle(key))
+      } else return false
+      return true
+    },
+  }
+
+  const help = (): readonly KeyHelpEntry[] => {
+    if (!state.search) return keymap.help()
+    return state.search.typing ? SEARCH_HELP : [CLEAR_HELP, ...keymap.help()]
+  }
+
   const handleAction = (action: string | null): boolean => {
     const row = selectedRow()
     switch (action) {
@@ -446,6 +510,13 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
       case 'palette':
         if (row) void openPalette(row)
         return true
+      case 'search':
+        setSearch({ query: state.search?.query ?? '', typing: true })
+        return true
+      case 'back':
+        if (state.search) setSearch(null)
+        else quit()
+        return true
       case 'quit':
         quit()
         return true
@@ -457,7 +528,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
   const app: AppOptions = {
     view: (frame) => {
       lastFrame = frame
-      drawServices(frame, state, keymap.help())
+      drawServices(frame, state, help(), searchHandlers)
       const row = paletteRow()
       if (state.palette && row) {
         const commands = paletteCommands()
@@ -465,7 +536,11 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
         drawPalette(frame, state.palette, title, commands, paletteHandlers)
       }
     },
-    keys: (key) => !state.palette && handleAction(keymap.handle(key)),
+    // The palette and the search field take the keys while they're open.
+    keys: (key) =>
+      !state.palette &&
+      !state.search?.typing &&
+      handleAction(keymap.handle(key)),
   }
 
   return {
