@@ -1,0 +1,52 @@
+{
+  "name": "@denvig/tui",
+  "version": "0.7.9",
+  "license": "MIT",
+  "description": "Interactive terminal UI for denvig",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "denvig-source": "./src/index.ts",
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && rolldown -c",
+    "check-types": "tsc --noEmit",
+    "test": "node --test --conditions=denvig-source --test-skip-pattern='node_modules' 'src/**/*.test.ts'",
+    "test:ci": "node --test --conditions=denvig-source --test-skip-pattern='node_modules' 'src/**/*.test.ts' --reporter=default"
+  },
+  "dependencies": {
+    "@denvig/sdk": "workspace:*",
+    "tui": ">=0.5.2 <0.6.0"
+  },
+  "devDependencies": {
+    "@denvig/tsconfig": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marcqualie/denvig.git",
+    "directory": "packages/tui"
+  },
+  "keywords": [
+    "tui",
+    "terminal",
+    "developer-tools"
+  ]
+}

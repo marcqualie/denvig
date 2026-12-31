@@ -287,19 +287,22 @@ export const removeGatewayRoute = async (domain: string): Promise<void> => {
 }
 
 /**
- * Release every gateway route owned by a service when it stops. When
- * another running service declares the domain in its own state entry (the
- * original owner a claim displaced), the route is handed back to it;
- * otherwise the route is just marked stopped so a restart can reclaim it.
+ * Release the gateway routes owned by a service: all of them when it stops,
+ * or just the given `domains`. When another running service declares the
+ * domain in its own state entry (the original owner a claim displaced), the
+ * route is handed back to it; otherwise the route is just marked stopped so a
+ * restart can reclaim it.
  */
 export const releaseGatewayRoutesForService = async (
   projectId: string,
   serviceName: string,
+  domains?: string[],
 ): Promise<void> => {
   const state = await readState()
   let changed = false
   for (const [domain, route] of Object.entries(state.gatewayRoutes)) {
     if (route.project !== projectId || route.service !== serviceName) continue
+    if (domains && !domains.includes(domain)) continue
     changed = true
     const heir = Object.values(state.services).find(
       (entry) =>

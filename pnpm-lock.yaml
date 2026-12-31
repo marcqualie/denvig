@@ -209,6 +209,9 @@ importers:
       '@denvig/sdk':
         specifier: workspace:*
         version: link:../sdk
+      '@denvig/tui':
+        specifier: workspace:*
+        version: link:../tui
       node-forge:
         specifier: ^1.4.5
         version: 1.4.5
@@ -271,6 +274,19 @@ importers:
         version: 7.8.0
 
   packages/tsconfig: {}
+
+  packages/tui:
+    dependencies:
+      '@denvig/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      tui:
+        specifier: '>=0.5.2 <0.6.0'
+        version: 0.5.2
+    devDependencies:
+      '@denvig/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
 
 packages:
 
@@ -696,6 +712,16 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  tui@0.5.2:
+    resolution: {integrity: sha512-/Mqiy/bgtAKP7KTbCQ9mm4Bkc0Ie+tkqiGf3rYvGacFM2YrZIAWINMQUeURaFuWLybhuaT6ZxCypf+Dq53rhRQ==}
+    engines: {node: '>=24'}
+    hasBin: true
+    peerDependencies:
+      scriptc: '>=0.5.1 <0.6.0'
+    peerDependenciesMeta:
+      scriptc:
+        optional: true
+
   turbo@2.11.15:
     resolution: {integrity: sha512-2nDMgdKFMaNHm7nqmtk7JDFXLOSG9EzAbSjdT1v1f9CZYAFg9l0tLtopDVpsZaOYPktJV5/ELqMJUjoUT3AGBQ==}
     hasBin: true
@@ -978,6 +1004,8 @@ snapshots:
       '@rolldown/binding-win32-x64-msvc': 1.5.0
 
   semver@7.8.6: {}
+
+  tui@0.5.2: {}
 
   turbo@2.11.15:
     optionalDependencies:

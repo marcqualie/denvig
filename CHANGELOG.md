@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `services tui` opens an experimental interactive view to browse services, follow their logs and start, stop, restart, activate or open them in the browser with single keys (requires Node.js 24+)
+- `services tui` has a command palette (`.`) for service actions, assigning domains and copying paths
+- `services tui` can filter the list by typing a search (`/`)
+
+### Fixed
+
+- A domain shared by several running services stays with the one it was last assigned to
+
 ### Security
 
 - Updated node-forge to 1.4.5, which fixes 16 security advisories

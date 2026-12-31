@@ -10,9 +10,11 @@ const isExternal = (id: string) =>
 /**
  * The CLI binary bundles zod, yaml and semver so startup doesn't have to load
  * hundreds of separate files from `node_modules`. `node-forge` stays external
- * as it is only needed by a few commands.
+ * as it is only needed by a few commands, and `@denvig/tui` (ESM-only, Node 24+)
+ * is loaded on demand by `services tui`.
  */
-const isExternalForCli = (id: string) => matchesDeps(['node-forge'], id)
+const isExternalForCli = (id: string) =>
+  matchesDeps(['node-forge', '@denvig/tui'], id)
 
 /**
  * The binary bundles `@denvig/sdk` from source so it is self-contained, but the
