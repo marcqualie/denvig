@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Updated node-forge to 1.4.5, which fixes 16 security advisories
+- Updated node-forge to 1.7.0, which fixes 38 security advisories
 
 ## [0.7.9] - 2026-11-30
 
