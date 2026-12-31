@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A domain shared by several running services stays with the one it was last assigned to
+- `deps outdated` no longer suggests deprecated npm versions
+- `deps outdated` respects npm ranges with several conditions (eg. `>=1.2.0 <2.0.0`)
 
 ### Security
 
