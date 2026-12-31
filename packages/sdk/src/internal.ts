@@ -36,7 +36,12 @@ export {
   getDenvigNginxConfPath,
 } from './lib/gateway/nginx.ts'
 export { mergeConfig } from './lib/mergeConfig.ts'
-export { gitPull, isWorkingTreeDirty } from './lib/project/git.ts'
+export {
+  detectGitWorktree,
+  findDetachedWorktreeRoot,
+  gitPull,
+  isWorkingTreeDirty,
+} from './lib/project/git.ts'
 export {
   default as serviceBackend,
   getServiceManagerKind,

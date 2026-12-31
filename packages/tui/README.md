@@ -41,6 +41,11 @@ Press `.` to list everything that can be done with the selected service. Type to
 - **Domains:** assign or unassign each of the service's domains, or type another one to assign. Domains used by another
   running service say so, and are taken over from it. The service isn't restarted.
 - **Stopped services** can be started on one specific domain, or without any.
+- **Copy:** the service's URL, project path, log path, command, process ID and working directory (when it isn't the
+  checkout's root). In a worktree, its path and branch name too.
+
+Copying uses `pbcopy` on a local Mac. Anywhere else, including over SSH, the terminal is asked to do it, which some
+terminals need turned on. In tmux, that takes `set -g set-clipboard on`.
 
 ## Programmatic use
 
@@ -61,8 +66,11 @@ await runServicesTui({
     assign: async (row, domain) => `Assigned ${domain}`,
     unassign: async (row, domain) => `Unassigned ${domain}`,
     logs: async (row, lines) => [],
+    checkout: async (row) => ({ projectPath: row.service.project.path, worktree: null }),
   },
   // Optional: defaults to the system browser.
   openUrl: async (url) => {},
+  // Optional: defaults to `pbcopy` on a local Mac, otherwise the terminal.
+  copyText: async (text, toTerminal) => toTerminal(text),
 })
 ```

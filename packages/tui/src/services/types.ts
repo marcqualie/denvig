@@ -45,6 +45,20 @@ export type ServiceDomain = {
 }
 
 /**
+ * The checkout a service runs from.
+ */
+export type ServiceCheckout = {
+  /**
+   * The project's primary checkout.
+   */
+  projectPath: string
+  /**
+   * The worktree the service belongs to, or null in the primary checkout.
+   */
+  worktree: { path: string; branch: string } | null
+}
+
+/**
  * Where the TUI gets its services from and how it acts on them. The CLI backs
  * this with the denvig SDK; tests back it with fixtures.
  */
@@ -88,6 +102,10 @@ export type ServicesSource = {
    * The most recent log lines for a service, oldest first.
    */
   logs: (row: ServiceRow, lines: number) => Promise<string[]>
+  /**
+   * The checkout a service runs from, or null for a global service.
+   */
+  checkout: (row: ServiceRow) => Promise<ServiceCheckout | null>
 }
 
 export type ServicesTuiOptions = {
@@ -108,6 +126,11 @@ export type ServicesTuiOptions = {
    * Open a URL in the browser. Defaults to the system browser.
    */
   openUrl?: (url: string) => Promise<void>
+  /**
+   * Copy text to the clipboard. `toTerminal` asks the terminal to do it.
+   * Defaults to `pbcopy` on a local Mac and the terminal everywhere else.
+   */
+  copyText?: (text: string, toTerminal: (text: string) => void) => Promise<void>
   /**
    * How often the service list is refreshed, in milliseconds.
    */

@@ -84,6 +84,13 @@ const fakeSource = (rows: ServiceRow[]) => {
       `${r.service.name} log line 1`,
       `${r.service.name} ready`,
     ],
+    checkout: async (r) => ({
+      projectPath: '/src/owner/repo',
+      worktree:
+        r.depth === 1
+          ? { path: r.service.project.path, branch: r.label }
+          : null,
+    }),
   }
   return { source, calls, filters }
 }
@@ -126,6 +133,7 @@ const setup = async (
     openUrl: async (url) => {
       opened.push(url)
     },
+    copyText: async (text, toTerminal) => toTerminal(text),
     source: fake.source,
     projectSlug: 'owner/repo',
     branch: 'main',
@@ -465,6 +473,51 @@ describe('createServicesApp', {
         'start:worker:[shared.example.test]',
         'start:worker:[]',
       ])
+      controller.dispose()
+    })
+
+    it('says how many commands are below the visible ones', async () => {
+      const { test, screen, controller } = await openPalette([
+        row('api', 'running'),
+      ])
+      test.resize(120, 16)
+      ok(!screen().includes('Copy process ID'), screen())
+      ok(/↓ \d+ more/.test(screen()), screen())
+      test.press('up')
+      await flush(test)
+      ok(screen().includes('Copy process ID'), screen())
+      ok(!/↓ \d+ more/.test(screen()), screen())
+      controller.dispose()
+    })
+
+    it('copies the chosen path through the terminal', async () => {
+      const { test, screen, calls, controller } = await openPalette([
+        row('api', 'running'),
+      ])
+      ok(!screen().includes('Copy worktree path'), screen())
+      test.type('copy log')
+      test.press('enter')
+      await flush(test)
+      deepStrictEqual(test.copied(), ['/logs/api.log'])
+      ok(screen().includes('Copied log path'), screen())
+      deepStrictEqual(calls, [])
+      controller.dispose()
+    })
+
+    it('copies the path of a worktree, showing its end when it is long', async () => {
+      const path = `/src/owner/repo/.worktrees/${'long-'.repeat(8)}name`
+      const base = row('api', 'stopped', { depth: 1, label: 'feature-x' })
+      const project = { ...base.service.project, path }
+      const { test, screen, controller } = await openPalette([
+        { ...base, service: { ...base.service, project } },
+      ])
+      test.type('copy worktree')
+      await flush(test)
+      const line = test.screen().find((l) => l.includes('Copy worktree path'))
+      ok(line?.includes('…') && line.includes('long-name'), screen())
+      test.press('enter')
+      await flush(test)
+      deepStrictEqual(test.copied(), [path])
       controller.dispose()
     })
 

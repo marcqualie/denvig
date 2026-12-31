@@ -1,5 +1,7 @@
+import { homedir } from 'node:os'
+
 import type { ServiceRow } from '@denvig/sdk'
-import type { ServiceDomain } from './types.ts'
+import type { ServiceCheckout, ServiceDomain } from './types.ts'
 
 /**
  * What picking a command does.
@@ -9,39 +11,37 @@ export type CommandEffect =
   | { type: 'stop' | 'restart' | 'activate' | 'open' }
   | { type: 'assign' | 'unassign'; domain: string }
   | { type: 'enterDomain' }
+  | { type: 'copy'; what: string; value: string }
 
 /**
  * One entry of the command palette.
  */
 export type PaletteCommand = {
   id: string
-  group: 'Actions' | 'Domains'
+  group: 'Actions' | 'Domains' | 'Copy'
   label: string
   /**
-   * Shown on the right: a shortcut, or who is using a domain.
+   * Shown on the right: a shortcut, who is using a domain, or what is copied.
    */
   hint: string
+  /**
+   * Cut a long hint at its start, as the end of a path says the most.
+   */
+  keepHintEnd?: boolean
   effect: CommandEffect
 }
 
-/**
- * The commands available for a service right now. `domains` is null until
- * they have loaded, and empty for a service that doesn't serve HTTP.
- */
-export const serviceCommands = (
-  row: ServiceRow,
-  domains: readonly ServiceDomain[] | null,
-): PaletteCommand[] => {
+const command = (
+  group: PaletteCommand['group'],
+  id: string,
+  label: string,
+  hint: string,
+  effect: CommandEffect,
+): PaletteCommand => ({ group, id, label, hint, effect })
+
+const actionCommands = (row: ServiceRow): PaletteCommand[] => {
   const { status, url } = row.service
   const running = status !== 'stopped'
-  const command = (
-    group: PaletteCommand['group'],
-    id: string,
-    label: string,
-    hint: string,
-    effect: CommandEffect,
-  ): PaletteCommand => ({ group, id, label, hint, effect })
-
   const actions = running
     ? [
         command('Actions', 'stop', 'Stop', 'space', { type: 'stop' }),
@@ -52,13 +52,18 @@ export const serviceCommands = (
     const open = { type: 'open' } as const
     actions.push(command('Actions', 'open', 'Open in browser', 'o', open))
   }
-  if (!domains || domains.length === 0) return actions
+  return actions
+}
 
+const domainCommands = (
+  row: ServiceRow,
+  domains: readonly ServiceDomain[],
+): PaletteCommand[] => {
+  if (domains.length === 0) return []
   const usage = ({ assigned, usedBy }: ServiceDomain) =>
     assigned ? 'assigned' : usedBy ? `used by ${usedBy}` : 'not in use'
-  if (!running) {
+  if (row.service.status === 'stopped') {
     return [
-      ...actions,
       ...domains.map((entry) =>
         command(
           'Domains',
@@ -78,7 +83,6 @@ export const serviceCommands = (
     ]
   }
   return [
-    ...actions,
     command('Domains', 'activate', 'Assign all configured domains', 'a', {
       type: 'activate',
     }),
@@ -100,8 +104,71 @@ export const serviceCommands = (
   ]
 }
 
+const shortPath = (path: string): string => {
+  const home = homedir()
+  return path === home || path.startsWith(`${home}/`)
+    ? `~${path.slice(home.length)}`
+    : path
+}
+
+const copyCommands = (
+  row: ServiceRow,
+  checkout: ServiceCheckout | null,
+): PaletteCommand[] => {
+  const { service } = row
+  const commands: PaletteCommand[] = []
+  const copy = (what: string, value: string | null | undefined) => {
+    if (!value) return
+    const id = `copy:${what}`
+    const hint = value.replace(/\s+/g, ' ')
+    const effect = { type: 'copy', what, value } as const
+    commands.push(command('Copy', id, `Copy ${what}`, hint, effect))
+  }
+  const copyPath = (what: string, path: string | undefined) => {
+    if (!path) return
+    const hint = shortPath(path)
+    const effect = { type: 'copy', what, value: path } as const
+    commands.push({
+      ...command('Copy', `copy:${what}`, `Copy ${what}`, hint, effect),
+      keepHintEnd: true,
+    })
+  }
+
+  if (service.status === 'running') {
+    copy('URL', service.url)
+    if (service.localUrl !== service.url) copy('local URL', service.localUrl)
+  }
+  copyPath('project path', checkout?.projectPath)
+  copyPath('worktree path', checkout?.worktree?.path)
+  if (service.cwd !== service.project.path) {
+    copyPath('working directory', service.cwd)
+  }
+  copyPath('log path', service.logPath)
+  copy('branch name', checkout?.worktree?.branch)
+  copy('command', service.command)
+  if (service.pid !== null) copy('process ID', String(service.pid))
+  return commands
+}
+
+/**
+ * The commands available for a service right now. `domains` is null until
+ * they have loaded, and empty for a service that doesn't serve HTTP.
+ * `checkout` is null until it has loaded, and for global services.
+ */
+export const serviceCommands = (
+  row: ServiceRow,
+  domains: readonly ServiceDomain[] | null,
+  checkout: ServiceCheckout | null,
+): PaletteCommand[] => [
+  ...actionCommands(row),
+  ...domainCommands(row, domains ?? []),
+  ...copyCommands(row, checkout),
+]
+
 /**
  * The commands whose label, group or hint contains every word of the query.
+ * What would be copied isn't searched, since a project's name is in most of
+ * its paths.
  */
 export const filterCommands = (
   commands: readonly PaletteCommand[],
@@ -109,7 +176,8 @@ export const filterCommands = (
 ): PaletteCommand[] => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   return commands.filter(({ label, group, hint }) => {
-    const searched = `${label} ${group} ${hint}`.toLowerCase()
+    const searched =
+      `${label} ${group} ${group === 'Copy' ? '' : hint}`.toLowerCase()
     return words.every((word) => searched.includes(word))
   })
 }

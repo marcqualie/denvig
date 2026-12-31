@@ -15,7 +15,7 @@ import {
 } from 'tui'
 
 import type { PaletteCommand } from './commands.ts'
-import type { ServiceDomain } from './types.ts'
+import type { ServiceCheckout, ServiceDomain } from './types.ts'
 
 const MAX_WIDTH = 68
 
@@ -32,6 +32,7 @@ export type PaletteState = {
   query: string
   highlighted: string | null
   domains: ServiceDomain[] | null
+  checkout: ServiceCheckout | null
   error: string | null
 }
 
@@ -71,6 +72,16 @@ const handleKey = (key: Key, handlers: PaletteHandlers): boolean => {
   return true
 }
 
+/**
+ * Cut text at its start to fit, keeping the end.
+ */
+const truncateStart = (value: string, columns: number): string => {
+  if (widthOf(value) <= columns) return value
+  const kept = [...value]
+  while (kept.length > 0 && widthOf(kept.join('')) >= columns) kept.shift()
+  return `…${kept.join('')}`
+}
+
 const drawCommand = (
   frame: Frame,
   rect: Rect,
@@ -85,7 +96,8 @@ const drawCommand = (
       : mergeStyles(under, role)
   if (highlighted) paint(frame, rect, style({}))
   const hintRoom = Math.floor(rect.columns / 2)
-  const hint = truncate(command.hint, hintRoom)
+  const fit = command.keepHintEnd ? truncateStart : truncate
+  const hint = fit(command.hint, hintRoom)
   const hintX = rect.x + rect.columns - widthOf(hint) - 1
   const label = truncate(command.label, Math.max(0, hintX - rect.x - 2))
   text(frame, rect.x + 1, rect.y, label, style({}), rect)
@@ -189,6 +201,14 @@ export const drawPalette = (
         )
         const offset = Math.max(0, at - height + 1)
         const visible = lines.slice(offset, offset + height)
+        const below = lines
+          .slice(offset + height)
+          .filter(({ kind }) => kind === 'command').length
+        if (below > 0) {
+          const more = ` ↓ ${below} more `
+          const moreX = rule.x + rule.columns - widthOf(more) - 1
+          text(frame, moreX, rule.y, more, muted, rule)
+        }
         for (const [index, entry] of visible.entries()) {
           const lineRect = line(index + 2)
           if (entry.kind === 'group') {

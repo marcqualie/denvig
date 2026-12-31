@@ -1,6 +1,7 @@
 import { format } from 'node:util'
-import { type AppOptions, createKeymap, runApp } from 'tui'
+import { type AppOptions, createKeymap, type Frame, runApp } from 'tui'
 
+import { copyText } from '../lib/clipboard.ts'
 import { openUrl } from '../lib/open.ts'
 import {
   type CommandEffect,
@@ -78,6 +79,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
 
   let redraw = () => {}
   let quit = () => {}
+  let lastFrame: Frame | null = null
   let disposed = false
   const timers: ReturnType<typeof setInterval>[] = []
 
@@ -238,6 +240,18 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     }
   }
 
+  const copyValue = async (what: string, value: string) => {
+    try {
+      const copy = options.copyText ?? copyText
+      await copy(value, (text) => lastFrame?.copy(text))
+      if (!disposed) setMessage(`Copied ${what}`, 'success')
+    } catch (error) {
+      if (!disposed) {
+        setMessage(`Could not copy ${what}: ${errorMessage(error)}`, 'error')
+      }
+    }
+  }
+
   const runEffect = (row: ServiceRow, effect: CommandEffect) => {
     switch (effect.type) {
       case 'start':
@@ -260,6 +274,8 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
         return runTask(row, 'Unassigning', () =>
           source.unassign(row, effect.domain),
         )
+      case 'copy':
+        return copyValue(effect.what, effect.value)
       case 'enterDomain':
         if (state.palette) {
           state.palette.mode = 'domain'
@@ -275,17 +291,28 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
       query: '',
       highlighted: null,
       domains: null,
+      checkout: null,
       error: null,
     }
     state.palette = palette
-    // The actions are usable straight away; the domains join them once read.
-    try {
-      palette.domains = await source.domains(row)
-    } catch (error) {
-      if (disposed || state.palette !== palette) return
-      setMessage(`Could not load domains: ${errorMessage(error)}`, 'error')
+    // The actions are usable straight away; the rest joins them once read.
+    const load = async (what: string, read: () => Promise<void>) => {
+      try {
+        await read()
+      } catch (error) {
+        if (disposed || state.palette !== palette) return
+        setMessage(`Could not load ${what}: ${errorMessage(error)}`, 'error')
+      }
+      if (!disposed && state.palette === palette) redraw()
     }
-    if (!disposed && state.palette === palette) redraw()
+    await Promise.all([
+      load('domains', async () => {
+        palette.domains = await source.domains(row)
+      }),
+      load('project paths', async () => {
+        palette.checkout = await source.checkout(row)
+      }),
+    ])
   }
 
   /**
@@ -297,7 +324,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
     const row = paletteRow()
     if (!palette || !row) return []
     const commands = filterCommands(
-      serviceCommands(row, palette.domains),
+      serviceCommands(row, palette.domains, palette.checkout),
       palette.query,
     )
     if (!commands.some(({ id }) => id === palette.highlighted)) {
@@ -429,6 +456,7 @@ export const createServicesApp = (options: ServicesTuiOptions) => {
 
   const app: AppOptions = {
     view: (frame) => {
+      lastFrame = frame
       drawServices(frame, state, keymap.help())
       const row = paletteRow()
       if (state.palette && row) {

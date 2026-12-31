@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 import { findCertForDomain, reconcileServices } from '@denvig/sdk/internal'
 
 import { Command } from '../../lib/command.ts'
+import { describeCheckout } from '../../lib/services/checkout.ts'
 
 import type { DenvigProject, ServiceRow } from '@denvig/sdk'
 import type { DomainOwner, ServiceManager } from '@denvig/sdk/internal'
@@ -187,6 +188,11 @@ const createSdkSource = (
     },
 
     logs: (row, lines) => tailFile(row.service.logPath, lines),
+
+    checkout: async (row) =>
+      row.service.project.slug === 'global'
+        ? null
+        : describeCheckout(row.service.project.path),
   }
 }
 
