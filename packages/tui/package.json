@@ -1,6 +1,6 @@
 {
   "name": "@denvig/tui",
-  "version": "0.7.9",
+  "version": "0.7.10",
   "license": "MIT",
   "description": "Interactive terminal UI for denvig",
   "type": "module",

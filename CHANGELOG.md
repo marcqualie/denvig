@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.10] - 2026-12-31
+
 ### Added
 
 - `services tui` opens an experimental interactive view to browse services, follow their logs and start, stop, restart, activate or open them in the browser with single keys (requires Node.js 24+)
@@ -479,7 +481,8 @@ Git worktree support is the headline of this release: run the same project's ser
 
 - Initial `denvig run` command prototype to run tasks from within a project
 
-[unreleased]: https://github.com/marcqualie/denvig/compare/v0.7.9...HEAD
+[unreleased]: https://github.com/marcqualie/denvig/compare/v0.7.10...HEAD
+[0.7.10]: https://github.com/marcqualie/denvig/compare/v0.7.9...v0.7.10
 [0.7.9]: https://github.com/marcqualie/denvig/compare/v0.7.8...v0.7.9
 [0.7.8]: https://github.com/marcqualie/denvig/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/marcqualie/denvig/compare/v0.7.6...v0.7.7
