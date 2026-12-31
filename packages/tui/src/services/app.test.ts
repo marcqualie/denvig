@@ -331,7 +331,7 @@ describe('createServicesApp', {
         `╭${edge}╮`,
         line(' owner/alpha'),
         line('▌● api                  api.example.test '),
-        line('  ↳ ○ api feature-x'),
+        line('   ○ ⎇ feature-x'),
         line(' ○ web'),
         `╰${edge}╯`,
         `╭${edge}╮`,

@@ -5,6 +5,13 @@ import { scrollToLine, serviceHost, sidebarLines } from './view.ts'
 
 import type { ServiceRow } from '@denvig/sdk'
 
+const project = (slug: string): ServiceRow['service']['project'] => ({
+  id: slug,
+  slug,
+  name: slug,
+  path: `/src/${slug}`,
+})
+
 const row = (
   label: string,
   depth: 0 | 1 = 0,
@@ -17,7 +24,7 @@ const row = (
       name: 'api',
       status: 'running',
       url: 'https://api.example.test',
-      project: { slug: 'owner/fallback' },
+      project: project(label),
       ...service,
     },
   }) as ServiceRow
@@ -29,41 +36,59 @@ describe('sidebarLines', () => {
       [
         { kind: 'top', card: 0 },
         { kind: 'header', card: 0, text: 'all worktrees' },
-        { kind: 'row', card: 0, index: 0 },
-        { kind: 'row', card: 0, index: 1 },
+        { kind: 'row', card: 0, index: 0, nested: false },
+        { kind: 'row', card: 0, index: 1, nested: true },
         { kind: 'bottom', card: 0 },
       ],
     )
   })
 
-  it('gives each project a card and keeps worktree rows with it', () => {
+  it('gives each project a card and nests worktree rows in it', () => {
+    const worktree = row('feature-x', 1, { project: project('owner/a') })
     deepStrictEqual(
-      sidebarLines([
-        row('owner/a'),
-        row('feature-x', 1),
-        row('owner/a'),
-        row('owner/b'),
-      ]),
+      sidebarLines([row('owner/a'), worktree, row('owner/a'), row('owner/b')]),
       [
         { kind: 'top', card: 0 },
         { kind: 'header', card: 0, text: 'owner/a' },
-        { kind: 'row', card: 0, index: 0 },
-        { kind: 'row', card: 0, index: 1 },
-        { kind: 'row', card: 0, index: 2 },
+        { kind: 'row', card: 0, index: 0, nested: false },
+        { kind: 'row', card: 0, index: 1, nested: true },
+        { kind: 'row', card: 0, index: 2, nested: false },
         { kind: 'bottom', card: 0 },
         { kind: 'top', card: 1 },
         { kind: 'header', card: 1, text: 'owner/b' },
-        { kind: 'row', card: 1, index: 3 },
+        { kind: 'row', card: 1, index: 3, nested: false },
         { kind: 'bottom', card: 1 },
       ],
     )
   })
 
-  it("uses the service's project when a card starts with a worktree row", () => {
-    deepStrictEqual(sidebarLines([row('feature-x', 1)])[1], {
-      kind: 'header',
+  it('does not nest a service that only exists in a worktree', () => {
+    const only = row('feature-x', 1, { name: 'admin' })
+    deepStrictEqual(sidebarLines([row('owner/a'), only], 'all')[3], {
+      kind: 'row',
       card: 0,
-      text: 'owner/fallback',
+      index: 1,
+      nested: false,
+    })
+  })
+
+  it("starts a project's card with a worktree-only service", () => {
+    const only = row('feature-x', 1, { project: project('owner/b') })
+    deepStrictEqual(sidebarLines([row('owner/a'), only]).slice(4), [
+      { kind: 'top', card: 1 },
+      { kind: 'header', card: 1, text: 'owner/b' },
+      { kind: 'row', card: 1, index: 1, nested: false },
+      { kind: 'bottom', card: 1 },
+    ])
+  })
+
+  it('keeps worktrees of a project without a remote in its card', () => {
+    const local = row('feature-x', 1, { project: project('local:/b/feature') })
+    deepStrictEqual(sidebarLines([row('local:/a'), local])[3], {
+      kind: 'row',
+      card: 0,
+      index: 1,
+      nested: true,
     })
   })
 

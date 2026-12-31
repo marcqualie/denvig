@@ -56,6 +56,12 @@ export const ownsDomain = (row: ServiceRow): boolean =>
   !!row.service.url &&
   row.service.url !== row.service.localUrl
 
+/**
+ * Marks a worktree's branch. Plain Unicode, since the usual git branch glyph
+ * needs a patched font.
+ */
+const BRANCH_ICON = '⎇'
+
 const SPINNER = ['◐', '◓', '◑', '◒']
 
 const statusIcon = (
@@ -139,7 +145,27 @@ const drawHeader = (frame: Frame, rect: Rect, state: ViewState) => {
 export type SidebarLine =
   | { kind: 'top' | 'bottom'; card: number }
   | { kind: 'header'; card: number; text: string }
-  | { kind: 'row'; card: number; index: number }
+  | {
+      kind: 'row'
+      card: number
+      index: number
+      /**
+       * Whether this is a worktree's copy of the service named by a row above
+       * it, so only its branch needs showing.
+       */
+      nested: boolean
+    }
+
+/**
+ * The project a row belongs to, given the one before it. Worktrees share their
+ * project's slug, except in projects without a git remote, where slugs come
+ * from paths and the row belongs with the project above.
+ */
+const projectOf = (row: ServiceRow, previous: string | null): string => {
+  if (row.depth === 0) return row.label
+  const { slug } = row.service.project
+  return slug.startsWith('local:') ? (previous ?? slug) : slug
+}
 
 /**
  * Lay the rows out as sidebar cards. With a `title` every row goes in a single
@@ -153,17 +179,20 @@ export const sidebarLines = (
   const lines: SidebarLine[] = []
   let card = -1
   let group: string | null = null
+  let parent: string | null = null
   for (const [index, row] of rows.entries()) {
-    const next: string =
-      title ??
-      (row.depth === 0 ? row.label : (group ?? row.service.project.slug))
+    const next: string = title ?? projectOf(row, group)
     if (next !== group) {
+      parent = null
       if (group !== null) lines.push({ kind: 'bottom', card })
       card++
       lines.push({ kind: 'top', card }, { kind: 'header', card, text: next })
       group = next
     }
-    lines.push({ kind: 'row', card, index })
+    const { name } = row.service
+    if (row.depth === 0) parent = name
+    const nested = row.depth === 1 && name === parent
+    lines.push({ kind: 'row', card, index, nested })
   }
   if (group !== null) lines.push({ kind: 'bottom', card })
   return lines
@@ -218,8 +247,7 @@ const drawRow = (
   frame: Frame,
   rect: Rect,
   row: ServiceRow,
-  selected: boolean,
-  busy: boolean,
+  { nested, selected, busy }: Record<'nested' | 'selected' | 'busy', boolean>,
 ) => {
   const { theme } = frame
   const fills = cardFills(frame)
@@ -230,9 +258,7 @@ const drawRow = (
   const [icon, iconStyle] = statusIcon(frame, row, busy)
   const marker = selected ? '▌' : ' '
   let x = text(frame, rect.x, rect.y, marker, style(theme.primary), rect)
-  if (row.depth === 1) {
-    x = text(frame, x, rect.y, ' ↳ ', style(theme.muted), rect)
-  }
+  if (nested) x = text(frame, x, rect.y, '  ', style({}), rect)
   x = text(frame, x, rect.y, `${icon} `, style(iconStyle), rect)
 
   const host = serviceHost(row)
@@ -242,33 +268,18 @@ const drawRow = (
   const right = rect.x + rect.columns - (host ? hostWidth + 1 : 0)
   const nameRect = { ...rect, columns: Math.max(0, right - 1 - rect.x) }
 
-  const name = truncate(
-    row.service.name,
-    Math.max(0, nameRect.columns - x + rect.x),
-  )
-  x = text(
-    frame,
-    x,
-    rect.y,
-    name,
-    style(selected ? { bold: true } : {}),
-    nameRect,
-  )
-  const note = row.sharedFrom
-    ? `shared · ${row.sharedFrom}`
-    : row.depth === 1
-      ? row.label
-      : ''
-  const noteRoom = nameRect.x + nameRect.columns - x - 1
-  if (note && noteRoom > 1) {
-    text(
-      frame,
-      x + 1,
-      rect.y,
-      truncate(note, noteRoom),
-      style(theme.muted),
-      nameRect,
-    )
+  const draw = (value: string, role: StyleInput) => {
+    const room = nameRect.x + nameRect.columns - x
+    if (room <= 0) return
+    x = text(frame, x, rect.y, truncate(value, room), style(role), nameRect)
+  }
+  const strong = selected ? { bold: true } : {}
+  if (!nested) draw(row.service.name, strong)
+  if (row.depth === 1) {
+    const branch = `${BRANCH_ICON} ${row.label}`
+    draw(nested ? branch : ` ${branch}`, selected ? strong : theme.muted)
+  } else if (row.sharedFrom) {
+    draw(` shared · ${row.sharedFrom}`, theme.muted)
   }
 
   if (host) {
@@ -381,14 +392,17 @@ const drawSidebar = (frame: Frame, rect: Rect, state: ViewState) => {
       const current = line.card === selectedCard
       drawLabel(lineRect, line.text, current ? theme.primary : theme.heading)
     }
-    const row = line.kind === 'row' ? state.rows[line.index] : undefined
-    if (row) {
+    if (line.kind === 'row') {
+      const row = state.rows[line.index]
       drawRow(
         frame,
         { ...lineRect, x: rect.x + 1, columns: rect.columns - 2 },
         row,
-        row === state.rows[state.selectedIndex],
-        state.busy.has(rowKey(row)),
+        {
+          nested: line.nested,
+          selected: line.index === state.selectedIndex,
+          busy: state.busy.has(rowKey(row)),
+        },
       )
     }
   }

@@ -28,8 +28,9 @@ configuration when it isn't running.
 | `q` / `esc`| Quit                                                              |
 
 Running services show the domain they're reached at; one that doesn't own its domain route falls back to
-`localhost:<port>`. When the project filter is off, each project gets its own card in the
-sidebar. Cards are filled with a tint of the terminal's background, or outlined when the terminal doesn't report it.
+`localhost:<port>`. Worktree copies of a service are listed below it by branch (`⎇`). When the project filter is
+off, each project gets its own card in the sidebar. Cards are filled with a tint of the terminal's background, or
+outlined when the terminal doesn't report it.
 
 ## Command palette
 

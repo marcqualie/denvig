@@ -1129,6 +1129,10 @@ describe('ServiceManager', () => {
       const route = await getGatewayRoute('hello.denvig.me')
       strictEqual(route?.project, worktree.id)
       strictEqual(route?.port, 9001)
+
+      // Taking a domain back doesn't change which one comes first.
+      const state = await getServiceState(worktree.id, 'hello')
+      deepStrictEqual(state?.domains, ['hello.denvig.me', 'extra.denvig.me'])
     })
 
     it('unassigns one domain, handing it back to its running owner', async (t) => {

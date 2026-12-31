@@ -736,10 +736,11 @@ export class ServiceManager {
    * one is started.
    */
   async assignDomain(name: string, domain: string): Promise<ServiceResult> {
-    return await this.updateDomains(name, domain, (domains) => [
-      ...domains.filter((existing) => existing !== domain),
-      domain,
-    ])
+    // Keep the order: the first domain is the service's main address, and the
+    // one its certificate is chosen for.
+    return await this.updateDomains(name, domain, (domains) =>
+      domains.includes(domain) ? domains : [...domains, domain],
+    )
   }
 
   /**
